@@ -427,12 +427,16 @@ PHOC_CFG_FLAG="-C /tmp/loa-phoc.ini"
 # ----------------------------------------------------------------------------
 # 8. Enter Debian chroot and launch Phosh
 # ----------------------------------------------------------------------------
+LOA_LOCK_ORIENTATION=0
+[ -n "$DRM_OUTPUT" ] && [ "$SCREEN_TRANSFORM" != "normal" ] && LOA_LOCK_ORIENTATION=1
+
 cat > "$DEBIAN_ROOT/tmp/loa-env.sh" << ENVEOF
 HWDB_CMD='$HWDB_CMD'
 REQUESTED_RENDERER='$RESOLVED_RENDERER'
 GPU_VENDOR='$GPU_VENDOR'
 LOA_WIFI_HANDOFF='$LOA_WIFI_HANDOFF'
 PHOC_CFG_FLAG='$PHOC_CFG_FLAG'
+LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
 ENVEOF
 
 cat > "$DEBIAN_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
@@ -485,10 +489,12 @@ if [ "$REQUESTED_RENDERER" = 'vulkan' ] && [ "$GPU_VENDOR" = 'adreno' ]; then
     done
     if [ -n "$FREEDRENO_ICD" ]; then
         export VK_ICD_FILENAMES="$FREEDRENO_ICD"
+        export VK_DRIVER_FILES="$FREEDRENO_ICD"
         export TU_DEBUG=noconform
         export GALLIUM_DRIVER=zink
         export MESA_LOADER_DRIVER_OVERRIDE=zink
-        export WLR_RENDERER=vulkan
+        # wlroots Vulkan renderer requires matching DRM render node; GLES2 over Zink uses Turnip KGSL directly
+        export WLR_RENDERER=gles2
     else
         echo '[LOA] Adreno KGSL-capable Turnip ICD not found; falling back to pixman.'
         export WLR_RENDERER=pixman
@@ -521,8 +527,26 @@ fi
 PHOSH_BIN='/usr/libexec/phosh'
 [ -x "$PHOSH_BIN" ] || PHOSH_BIN=$(command -v phosh || echo '/usr/libexec/phosh')
 
+export LOA_LOCK_ORIENTATION
+export LOA_PHOC_CFG_FLAG="$PHOC_CFG_FLAG"
+export LOA_PHOSH_BIN="$PHOSH_BIN"
+
 launch_phosh() {
-    dbus-run-session -- phoc -S $PHOC_CFG_FLAG -E "$PHOSH_BIN -U"
+    dbus-run-session -- /bin/sh -c '
+        (
+            sleep 3
+            if command -v gsettings >/dev/null 2>&1; then
+                gsettings set org.gnome.desktop.session idle-delay 0 2>/dev/null || true
+                gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type "nothing" 2>/dev/null || true
+                gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type "nothing" 2>/dev/null || true
+                gsettings set org.gnome.settings-daemon.plugins.power power-button-action "nothing" 2>/dev/null || true
+                if [ "${LOA_LOCK_ORIENTATION:-0}" = "1" ]; then
+                    gsettings set org.gnome.settings-daemon.peripherals.touchscreen orientation-lock true 2>/dev/null || true
+                fi
+            fi
+        ) &
+        exec phoc -S $LOA_PHOC_CFG_FLAG -E "$LOA_PHOSH_BIN -U"
+    '
 }
 
 launch_weston_nested_phosh() {
@@ -614,9 +638,18 @@ XORGEOF
 
 launch_phosh
 RC=$?
+if [ "$RC" -ne 0 ] && [ "$WLR_RENDERER" = 'vulkan' ] && [ -n "$FREEDRENO_ICD" ]; then
+    echo "[LOA] Vulkan renderer failed (code $RC); retrying with GLES2 over Zink (Turnip KGSL)..."
+    export WLR_RENDERER=gles2
+    export GALLIUM_DRIVER=zink
+    export MESA_LOADER_DRIVER_OVERRIDE=zink
+    launch_phosh
+    RC=$?
+fi
+
 if [ "$RC" -ne 0 ] && [ "$WLR_RENDERER" != 'pixman' ]; then
     echo "[LOA] Primary renderer ($WLR_RENDERER) exited with code $RC; retrying with pixman fallback..."
-    unset VK_ICD_FILENAMES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
+    unset VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
     export WLR_RENDERER=pixman
     export LIBGL_ALWAYS_SOFTWARE=1
     launch_phosh

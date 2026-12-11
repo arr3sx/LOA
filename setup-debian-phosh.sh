@@ -49,7 +49,8 @@ apt-get install -y --no-install-recommends \
     rfkill \
     iw \
     sudo \
-    ca-certificates
+    ca-certificates \
+    curl
 
 # Install a terminal emulator and DHCP client (handling Debian release naming variations)
 for pkg in gnome-console xfce4-terminal; do
@@ -86,12 +87,40 @@ getent group aid_inet >/dev/null 2>&1 || groupadd -g 3003 aid_inet || true
 getent group aid_net_raw >/dev/null 2>&1 || groupadd -g 3004 aid_net_raw || true
 usermod -aG aid_inet,aid_net_raw loa 2>/dev/null || true
 
+# Install KGSL-capable Mesa Turnip + Zink drivers on Qualcomm Adreno devices
+if [ -e /dev/kgsl-3d0 ]; then
+    echo "[LOA] Qualcomm Adreno (/dev/kgsl-3d0) detected; installing Mesa Turnip KGSL driver..."
+    TURNIP_URL="https://github.com/lfdevs/mesa-for-android-container/releases/download/mesa-27.0.0-devel-20261129-r1/mesa-for-android-container_27.0.0-devel-20261129-r1_debian_trixie_arm64.tar.gz"
+    if curl -fsSL "$TURNIP_URL" -o /tmp/loa-mesa-turnip.tar.gz; then
+        tar -xzf /tmp/loa-mesa-turnip.tar.gz -C /
+        rm -f /tmp/loa-mesa-turnip.tar.gz
+        ldconfig
+        echo "[LOA] Mesa Turnip KGSL + Zink driver installed."
+    else
+        echo "[LOA] WARNING: Failed to download Mesa Turnip KGSL archive; software fallback will remain active."
+    fi
+fi
+
 echo ""
 echo "============================================================================"
 echo " LOA Debian + Phosh setup complete."
 echo "============================================================================"
 echo "Installed Vulkan ICD manifests:"
 ls -1 /usr/share/vulkan/icd.d/ 2>/dev/null || echo "  (none found)"
+# Install KGSL-capable Mesa Turnip + Zink drivers on Qualcomm Adreno devices
+if [ -e /dev/kgsl-3d0 ]; then
+    echo "[LOA] Qualcomm Adreno (/dev/kgsl-3d0) detected; installing Mesa Turnip KGSL driver..."
+    TURNIP_URL="https://github.com/lfdevs/mesa-for-android-container/releases/download/mesa-27.0.0-devel-20261129-r1/mesa-for-android-container_27.0.0-devel-20261129-r1_debian_trixie_arm64.tar.gz"
+    if curl -fsSL "$TURNIP_URL" -o /tmp/loa-mesa-turnip.tar.gz; then
+        tar -xzf /tmp/loa-mesa-turnip.tar.gz -C /
+        rm -f /tmp/loa-mesa-turnip.tar.gz
+        ldconfig
+        echo "[LOA] Mesa Turnip KGSL + Zink driver installed."
+    else
+        echo "[LOA] WARNING: Failed to download Mesa Turnip KGSL archive; software fallback will remain active."
+    fi
+fi
+
 echo ""
 echo "Exit the chroot and start the graphical session from an Android/AOSP root shell:"
 echo "  sh /data/local/tmp/loa.sh"
