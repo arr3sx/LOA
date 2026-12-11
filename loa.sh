@@ -263,9 +263,9 @@ mkdir -p \
 
 chmod 1777 "$DEBIAN_ROOT/tmp" 2>/dev/null || true
 
-is_mounted "$DEBIAN_ROOT/proc" || mount -t proc proc "$DEBIAN_ROOT/proc"
-is_mounted "$DEBIAN_ROOT/sys" || mount -t sysfs sysfs "$DEBIAN_ROOT/sys"
-is_mounted "$DEBIAN_ROOT/dev" || mount -o bind /dev "$DEBIAN_ROOT/dev"
+[ -e "$DEBIAN_ROOT/proc/self" ] || mount -t proc proc "$DEBIAN_ROOT/proc" || mount -o bind /proc "$DEBIAN_ROOT/proc"
+[ -d "$DEBIAN_ROOT/sys/class" ] || mount -t sysfs sysfs "$DEBIAN_ROOT/sys" || mount -o bind /sys "$DEBIAN_ROOT/sys"
+[ -c "$DEBIAN_ROOT/dev/null" ] || mount -o bind /dev "$DEBIAN_ROOT/dev"
 
 mkdir -p "$DEBIAN_ROOT/dev/pts" "$DEBIAN_ROOT/dev/shm"
 if ! is_mounted "$DEBIAN_ROOT/dev/pts"; then
@@ -515,6 +515,7 @@ fi
 
 export SEATD_VTBOUND=0
 export LIBSEAT_BACKEND=seatd
+[ -e /dev/dri/card0 ] && export WLR_DRM_DEVICES=/dev/dri/card0
 seatd -g video -u root &
 SEATD_PID=$!
 sleep 1
