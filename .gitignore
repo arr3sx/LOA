@@ -1,0 +1,4 @@
+device.conf
+*.log
+__pycache__/
+.DS_Store

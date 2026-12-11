@@ -1,37 +1,37 @@
-# Supported Things
+# Supported Environments
 
-| Status Legend | Meaning |
+| Status | Meaning |
 | :---: | :--- |
-| ✅ | Working |
-| ❌ | Not working |
+| ✅ | Supported / Verified |
+| ❌ | Not supported |
 
-| Root | Is it works? |                  
-| :--- | :---: |
-| Magisk | ✅ |
-| APatch | ✅ |
-| KernelSU | ✅ |
-| KernelSU Next | ✅ |
-| SukiSU Ultra | ? |
+## Host Privilege Requirement
 
-| ROM | Is it works? |
-| :--- | :---: |
-| [Android 16 AOSP GSI](https://developer.android.com/about/versions/16/gsi-release-notes) | ✅ |
-| [LinageOS 23.2 GSI (Unofficial)](https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-VANILLA-EXT4-GSI.7z/download?use_mirror=netix&use_mirror=netix&r=https://github.com/) | ✅ |
-| OxygenOS 16 | ✅ |
-| OneUI 7.0 | ✅ |
-| NothingOS 3.2 | ✅ |
+- **Root Access:** Required on the target device (`uid 0` shell execution) to manage kernel mounts, suspend/restore the host graphics stack, and acquire DRM/KMS master access. Any standard root implementation that provides `uid 0` shell privileges is compatible; LOA does not depend on or mandate any specific root solution.
 
-| Kernel Version | Display Architecture / Logic |
-| :--- | :---: |
-| `Linux 4.9` | Hybrid DRM / KMS & `fbdev` |
-| `Linux 4.14` | Hybrid DRM / KMS & `fbdev` |
-| `Linux 4.19` | DRM / KMS (Atomic KMS Transition) |
-| `Linux 5.4` | Modern DRM / KMS (Atomic Commit) |
-| `Linux 5.10` | Modern DRM / KMS (Atomic Commit) |
-| `Linux 5.15` | Modern DRM / KMS (Atomic Commit) |
-| `Linux 6.1` | Pure DRM / KMS (GKI Standard) |
-| `Linux 6.6` | Pure DRM / KMS (GKI Standard) |
-| `Linux 6.12` | Pure DRM / KMS (GKI Standard) |
-| `Linux 6.18` | Pure DRM / KMS (GKI Standard) |
+## Host Operating Systems (Android & AOSP-Based)
 
-**Minimum version that DOAN supports currently is 4.9**
+LOA distinguishes between proprietary OEM **Android** distributions and **AOSP-based** (Android Open Source Project) builds:
+
+| Operating System | Type | Status |
+| :--- | :--- | :---: |
+| Android AOSP GSI | AOSP-based | ✅ |
+| LineageOS (GSI / Native) | AOSP-based | ✅ |
+| crDroid | AOSP-based | ✅ |
+| OxygenOS 16 | Android (OEM) | ✅ |
+| OneUI 7.0 | Android (OEM) | ✅ |
+| NothingOS 3.2 | Android (OEM) | ✅ |
+
+## Kernel Display Architecture
+
+| Kernel Version | Display Architecture |
+| :--- | :--- |
+| `Linux 4.9` | Hybrid DRM/KMS & `fbdev` |
+| `Linux 4.14` | Hybrid DRM/KMS & `fbdev` |
+| `Linux 4.19` | DRM/KMS (Atomic KMS transition) |
+| `Linux 5.4` | Modern DRM/KMS (Atomic Commit) |
+| `Linux 5.10` | Modern DRM/KMS (Atomic Commit) |
+| `Linux 5.15` | Modern DRM/KMS (Atomic Commit) |
+| `Linux 6.1+` | Pure DRM/KMS (GKI Standard) |
+
+**Minimum supported Linux kernel version:** `4.9` with DRM/KMS enabled.

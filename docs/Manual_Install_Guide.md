@@ -1,340 +1,125 @@
-# Manual Installation Guide (Universal / Device-Agnostic)
+# LOA Installation Guide
 
-This guide installs a Debian + XFCE desktop that runs alongside Android via
-chroot, rendering to your phone's own screen through DRM/KMS — no external
-monitor needed.
+This guide describes how to deploy a **Debian + Phosh** desktop environment alongside an existing Android or AOSP-based system using **`android_chroot`**, **`setup-debian-phosh.sh`**, and the autonomous **`loa.sh`** launcher.
 
-Every Android device differs in its composer HAL service name, DRM output
-name, and touchscreen driver name. Instead of a script with values hardcoded
-for one specific phone, this setup uses **one universal `script.sh`** plus a
-small **`device.conf`** file that holds only the values specific to your
-device. You never need to edit `script.sh` itself — only `device.conf`.
-
-> **Time required:** ~20–25 minutes if you never tried.
+LOA renders directly to the device's internal display via kernel **DRM/KMS** and suspends the host Android/AOSP graphics stack only for the duration of the Linux session. No device-specific compilation or system partition modification is required.
 
 ---
 
-## 0. Requirements
+## 1. Prerequisites
 
-- A rooted Android device (Magisk, KernelSU, or APatch — this guide uses
-  Magisk commands; substitute your root manager's equivalent for module
-  installation if different).
-- A PC with USB debugging enabled on the phone.
-- Basic comfort with a terminal.
+- **Target Device:** An Android or AOSP-based device with **DRM/KMS** kernel support and **root access**.
+- **Host Machine:** Python 3 and [Android Platform Tools (`adb`)](https://developer.android.com/tools/releases/platform-tools) with USB debugging enabled on the device.
 
 ---
 
-## 1. Downloading required files
+## 2. Deploy the Debian Chroot (`android_chroot`)
 
-| File | Where to get it |
-|---|---|
-| Android Platform Tools | [Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip) · [macOS](https://dl.google.com/android/repository/platform-tools-latest-darwin.zip) · [Linux](https://dl.google.com/android/repository/platform-tools-latest-linux.zip) |
-| `script.sh` | [Here](https://github.com/av2xn/DOAN/blob/dev/script.sh) |
-| `device.conf.example` | [Here](https://github.com/av2xn/DOAN/blob/dev/device.conf.example) |
-| Debian chroot module | [Magisk Debian Chroot releases](https://github.com/av2xn/Magisk-Debian-Chroot/releases/) |
+From the host machine, deploy a Debian root filesystem to `/data/local/chroot/debian` using `android_chroot.py`:
 
-> **Tip:** On macOS/Linux, run `chmod +x adb fastboot` inside the
-> platform-tools folder before use.
+```bash
+python3 ../android_chroot/android_chroot.py -d debian -r trixie
+```
+
+Once deployment completes, `/data/local/bin/android_chroot` and `/data/local/chroot/debian` are ready on the device.
 
 ---
 
-## 2. Pushing files to the device
+## 3. Provision Debian + Phosh
+
+Push `setup-debian-phosh.sh` into the chroot and execute it inside the Debian environment:
 
 ```bash
-adb push script.sh /data/local/tmp/script.sh
-adb push device.conf.example /data/local/tmp/device.conf.example
-adb shell su -c "chmod +x /data/local/tmp/script.sh"
-adb push debian_module.zip /sdcard/
+adb push setup-debian-phosh.sh /data/local/tmp/setup-debian-phosh.sh
+adb shell "su -c 'cp /data/local/tmp/setup-debian-phosh.sh /data/local/chroot/debian/root/setup-debian-phosh.sh && chmod +x /data/local/chroot/debian/root/setup-debian-phosh.sh'"
+adb shell "su -c '/data/local/bin/android_chroot debian'"
 ```
 
-You'll turn `device.conf.example` into a real `device.conf` in Section 9,
-once you know your device's values.
+Inside the Debian chroot shell:
+
+```bash
+bash /root/setup-debian-phosh.sh
+exit
+```
+
+`setup-debian-phosh.sh` installs `phosh`, `phoc`, `squeekboard`, `seatd`, `udev`, `dbus`, `xwayland`, `wlr-randr`, Mesa/Vulkan drivers (`mesa-vulkan-drivers`, `libgl1-mesa-dri`, `libegl-mesa0`, `libgles2-mesa`), and diagnostic utilities (`vulkan-tools`, `mesa-utils`, `evtest`, `lsof`).
 
 ---
 
-## 3. Installing the Debian chroot module
+## 4. Launch LOA (`loa.sh`)
 
-> [!CAUTION]
-> If you're not using Magisk, skip this and install the chroot zip using
-> your own root manager's module installer instead.
+Push `loa.sh` (and optionally `script.sh` for legacy invocation compatibility) to the device:
 
 ```bash
-adb shell su -c "magisk --install-module /sdcard/debian_module.zip"
+adb push loa.sh /data/local/tmp/loa.sh
+adb shell "su -c 'chmod +x /data/local/tmp/loa.sh'"
 ```
+
+Start the graphical Debian + Phosh session:
+
+```bash
+adb shell "su -c '/data/local/tmp/loa.sh'"
+```
+
+At launch, `loa.sh` automatically:
+1. Locates the Debian root filesystem (`/data/local/chroot/debian` or `/data/local/debian`).
+2. Detects the active composer HAL service (`COMPOSER_SERVICE`) or sets `none` for passthrough implementations.
+3. Detects the connected DRM display connector (`DRM_OUTPUT`) and ensures panel backlight is non-zero.
+4. Detects multitouch input devices via `/proc/bus/input/devices`.
+5. Selects the optimal renderer (`vulkan` via Turnip + Zink on Qualcomm Adreno when ICDs are present, `gles2` on DRM render-node GPUs, or `pixman` fallback).
+6. Suspends the Android/AOSP display stack (`zygote`, residual `system_server` if needed, `surfaceflinger`, and composer HAL), mounts chroot filesystems, and starts `phoc` + `phosh`.
+7. Restores the Android/AOSP display stack on exit via its cleanup trap.
+
+Session logs are written to `/data/local/tmp/loa.log` on the device.
 
 ---
 
-## 4. Rebooting to activate the module
+## 5. Optional Overrides (`device.conf`)
 
-```bash
-adb reboot
-```
-
-Wait for the device to fully boot before continuing.
-
----
-
-## 5. Mounting filesystems for the Debian environment
-
-```bash
-adb shell su -c "mount -t proc proc /data/local/debian/proc"
-adb shell su -c "mount -t sysfs sysfs /data/local/debian/sys"
-adb shell su -c "mount -o bind /dev /data/local/debian/dev"
-adb shell su -c "mount -t devpts devpts /data/local/debian/dev/pts"
-adb shell su -c "mkdir -p /data/local/debian/dev/shm"
-adb shell su -c "mount -t tmpfs tmpfs /data/local/debian/dev/shm"
-adb shell su -c "chmod 1777 /data/local/debian/dev/shm"
-```
-
----
-
-## 6. Configuring DNS
-
-```bash
-adb shell "echo 'nameserver 8.8.8.8' | su -c 'tee /data/local/debian/etc/resolv.conf > /dev/null'"
-```
-
----
-
-## 7. Setting up Debian
-
-```bash
-adb shell
-su
-bootdebian
-```
-
-Inside the chroot:
-
-```bash
-apt update && apt upgrade -y && apt install -y labwc seatd xwayland xfce4 xfce4-goodies xfce4-terminal xfce4-settings wvkbd wlr-randr swaybg tango-icon-theme mesa-vulkan-drivers vulkan-tools evtest lsof pciutils
-```
-
-Optional packages:
-
-
-```bash
-apt install -y fastfetch btop firefox-esr
-```
-
-`evtest` and `lsof` are added on purpose — you'll need them in the detection
-phase below. **Stay inside this chroot shell** going into Section 8.
-
----
-
-## 8. Device detection phase (do this once per device model)
-
-Every value below gets written into `device.conf` in Section 9 — you never
-edit `script.sh` itself. Keep two terminals open: one **inside** the Debian
-chroot (from Section 7), and one plain **Android root shell**
-(`adb shell` → `su`, no `bootdebian`).
-
-### 8.1 Find your composer HAL service name
-
-In the **Android root shell**:
-
-```bash
-lshal 2>/dev/null | grep -i composer
-```
-
-Note the PID column. Some ROMs (notably GSI / generic system images) report
-`N/A` here even for a real separate process — don't assume that means
-"no composer service." Cross-check:
-
-```bash
-ps -A | grep -i composer
-```
-
-- **If `ps -A` shows a PID** → get the exact process name and its `.rc` file:
-  ```bash
-  cat /proc/<PID>/comm
-  grep -rl "composer" /vendor/etc/init/*.rc
-  cat <the_file_that_was_found>
-  ```
-  The first line looks like:
-  ```
-  service vendor.hwcomposer-2-3 /vendor/bin/hw/android.hardware.graphics.composer@2.3-service
-  ```
-  The word right after `service` — e.g. `vendor.hwcomposer-2-3` — is your
-  **`COMPOSER_SERVICE`**. It is *not* always
-  `vendor.qti.hardware.display.composer`; that name only applies to some
-  Qualcomm firmwares. MediaTek devices are commonly `vendor.hwcomposer-2-3`
-  or `vendor.hwcomposer-2-4`.
-
-- **If `ps -A` shows nothing at all** → composer is running inside
-  `surfaceflinger`'s own process (passthrough). Set `COMPOSER_SERVICE="none"`
-  in `device.conf` — `script.sh` will skip the composer-specific
-  stop/start/no_fatal calls and rely on `stop surfaceflinger` alone.
-
-### 8.2 Check whether `system_server` releases the touchscreen
-
-Some firmwares don't fully kill `system_server` when `zygote` is stopped,
-leaving it holding the touchscreen device open and blocking Linux from
-receiving touch input. Test in the **Android root shell**:
-
-```bash
-stop zygote
-sleep 2
-ps -A | grep system_server
-start zygote
-```
-
-- Nothing printed → set `KILL_SYSTEM_SERVER=0` in `device.conf`.
-- A `system_server` process still listed → set `KILL_SYSTEM_SERVER=1`.
-
-### 8.3 Find your touchscreen device name
-
-In the **Debian chroot shell**:
-
-```bash
-evtest
-```
-
-Run with no arguments — it lists all input devices. Pick the one whose
-capabilities include `ABS_MT_POSITION_X` / `ABS_MT_POSITION_Y` (commonly
-named `fts_ts`, `sec_touchscreen`, `synaptics_dsx`, `goodix_ts`,
-`novatek-ts`, etc. — depends on your touch IC). Confirm the exact string
-from:
-
-```
-Input device name: "sec_touchscreen"
-```
-
-That's your **`TOUCH_DEVICE_NAME`**.
-
-### 8.4 Find your DRM output name
-
-First do a quick test run with what you have so far (see Section 9), so the
-desktop actually boots. Then, from a **second** `adb shell` window, enter
-the chroot manually and query the live compositor:
-
-```bash
-su
-bootdebian
-export XDG_RUNTIME_DIR=/tmp/runtime
-export WAYLAND_DISPLAY=wayland-0
-wlr-randr
-```
-
-The output name shown (e.g. `DSI-1`, `eDP-1`) is your **`DRM_OUTPUT`**. Most
-phone panels are `DSI-1`, but confirm rather than assume.
-
-### 8.5 Determine your touch calibration matrix (only if rotating the screen)
-
-If you set a `SCREEN_TRANSFORM` other than `normal`, touch coordinates need
-a matching calibration or they'll be rotated/mirrored relative to your
-actual finger position. There's no way to compute this without testing —
-it depends on how your digitizer is physically wired relative to the panel.
-
-| Symptom after rotating | Try this matrix |
-|---|---|
-| Left/right and up/down both reversed | `-1 0 1 0 -1 1` |
-| e.g. Right→Up, Down→Right | `0 -1 1 1 0 0` |
-| e.g. Left→Down, Up→Left | `0 1 0 -1 0 1` |
-| Touch already correct | leave `CALIBRATION_MATRIX` blank |
-
-To test a candidate live without re-running the whole script:
-
-```bash
-mkdir -p /etc/udev/hwdb.d
-cat > /etc/udev/hwdb.d/91-touch-transform.hwdb << 'EOF'
-evdev:name:<TOUCH_DEVICE_NAME>:*
- LIBINPUT_CALIBRATION_MATRIX=<matrix to test>
-EOF
-systemd-hwdb update
-export SYSTEMD_IN_CHROOT=0
-export SYSTEMD_IGNORE_CHROOT=1
-udevadm trigger --subsystem-match=input --action=change
-```
-
-Restart `labwc` (or re-run `script.sh`) after each test — compositors
-typically read calibration once at startup. Note the matrix that works as
-your **`CALIBRATION_MATRIX`**.
-
----
-
-## 9. Writing your `device.conf`
-
-Exit the chroot back to your PC (`exit`, `exit`). Copy the example and fill
-it in with everything found in Section 8:
-
-```bash
-cp device.conf.example device.conf
-```
+For most devices, no manual configuration is required. If a specific device needs manual overrides (for example, screen rotation or touchscreen calibration), copy `device.conf.example` to `device.conf` in the same directory as `loa.sh`:
 
 ```ini
-DEBIAN_ROOT="/data/local/debian"
-
-COMPOSER_SERVICE="vendor.hwcomposer-2-3"   # or "none" — see 8.1
-
-KILL_SYSTEM_SERVER=0                        # 0 or 1 — see 8.2
-
-TOUCH_DEVICE_NAME="sec_touchscreen"         # or "" to skip — see 8.3
-CALIBRATION_MATRIX="0 -1 1 1 0 0"           # or "" to skip — see 8.5
-
-DRM_OUTPUT="DSI-1"                          # or "" to skip rotation — see 8.4
-SCREEN_TRANSFORM="90"                       # normal, 90, 180, or 270
-
-WLR_RENDERER="pixman"
+DEBIAN_ROOT="/data/local/chroot/debian"
+COMPOSER_SERVICE="auto"
+KILL_SYSTEM_SERVER="auto"
+TOUCH_DEVICE_NAME="auto"
+CALIBRATION_MATRIX=""
+DRM_OUTPUT="auto"
+SCREEN_TRANSFORM="normal"
+LOA_RENDERER="auto"
 ```
 
-Push it to the device, next to `script.sh`:
+### Touchscreen Calibration Matrices (When Rotating the Display)
+
+If `SCREEN_TRANSFORM` is changed from `normal` (e.g., `90`, `180`, or `270`), touch coordinates may need a libinput transformation matrix depending on the physical digitizer orientation:
+
+| Observed Touch Behavior | `CALIBRATION_MATRIX` |
+|---|---|
+| Both axes inverted (180°) | `-1 0 1 0 -1 1` |
+| Right maps to Up, Down maps to Right | `0 -1 1 1 0 0` |
+| Left maps to Down, Up maps to Left | `0 1 0 -1 0 1` |
+| Orientation already matches display | Leave empty (`""`) |
+
+Push `device.conf` next to `loa.sh`:
 
 ```bash
 adb push device.conf /data/local/tmp/device.conf
 ```
 
-`script.sh` itself never needs editing — it reads all of the above at
-runtime from `device.conf` in the same directory.
+---
+
+## 6. Returning to Android / AOSP
+
+When the Phosh session exits (or receives `INT`/`TERM`), `loa.sh` terminates chroot compositor/session processes, clears `init.svc_debug.no_fatal.*` flags, and restarts the composer HAL, `surfaceflinger`, and `zygote`. If the host system fails to resume cleanly on a specific firmware, reboot the device (`adb reboot`).
 
 ---
 
-## 10. Cleaning up the Section 5 mounts
+## 7. Troubleshooting
 
-These were only needed for the one-time `apt install` in Section 7.
-`script.sh` re-mounts everything it needs on its own each run, so unmount
-now:
-
-```bash
-adb shell su -c "umount /data/local/debian/dev/pts"
-adb shell su -c "umount /data/local/debian/dev/shm"
-adb shell su -c "umount /data/local/debian/dev"
-adb shell su -c "umount /data/local/debian/sys"
-adb shell su -c "umount /data/local/debian/proc"
-```
-
----
-
-## How to use after installation
-
-```bash
-adb shell "su -c '/data/local/tmp/script.sh'"
-```
-
-The screen should switch to the Linux desktop within a few seconds. If you
-configured `SCREEN_TRANSFORM`, it rotates ~3 seconds after the desktop
-loads.
-
----
-
-## How to log out
-
-Currently, the only way to exit back to Android is to reboot:
-
-```bash
-adb reboot
-```
-
----
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Script exits immediately with "device.conf not found" | `device.conf` isn't in the same directory as `script.sh` on-device. | `adb push device.conf /data/local/tmp/device.conf` |
-| `failed to connect to display`, `Could not make device fd drm master` in `/data/local/tmp/linux_graphics.log` | Wrong `COMPOSER_SERVICE` — `stop`/`start` silently no-op on a nonexistent service, so Android never releases the display. | Redo Section 8.1; verify with `getprop init.svc.<name>` that it reads `stopped` after `stop <name>`. |
-| Screen shows the Linux desktop, but touches seem to control something invisible / nothing happens | `system_server` still holds the touchscreen device open (check with `lsof /dev/input/eventX`). | Set `KILL_SYSTEM_SERVER=1` in `device.conf`. |
-| `evtest` shows perfect touch coordinates but the desktop doesn't react | `labwc` needs a restart to pick up a newly-written hwdb rule. | Re-run `systemd-hwdb update` then fully restart `script.sh`. |
-| Touch works but is mirrored/rotated wrong | Wrong `CALIBRATION_MATRIX`. | Re-test the matrix table in Section 8.5 — direction depends on physical digitizer wiring and can't be guessed, only tested. |
-| Screen is visible but extremely dim | Backlight brightness left low from Android side. | `echo <value> > /sys/class/backlight/<panel_name>/brightness` (find `<panel_name>` via `ls /sys/class/backlight/`, max via `cat .../max_brightness`). |
-| `udevadm trigger` prints "Running in chroot, ignoring request" when run manually | Manual `bootdebian` sessions don't set `SYSTEMD_IN_CHROOT`/`SYSTEMD_IGNORE_CHROOT` — `script.sh` sets these internally, this only affects manual debugging. | `export SYSTEMD_IN_CHROOT=0; export SYSTEMD_IGNORE_CHROOT=1` before running `udevadm` by hand. |
+| `Could not make device fd drm master` in `/data/local/tmp/loa.log` | Host composer HAL did not release DRM master. | Inspect `getprop \| grep composer` on the device and set `COMPOSER_SERVICE` explicitly in `device.conf`. |
+| Display renders, but touch input does not respond | Host process still holds `/dev/input/event*` open, or digitizer requires calibration. | Verify with `lsof /dev/input/event*`; set `KILL_SYSTEM_SERVER=1` or specify `TOUCH_DEVICE_NAME` in `device.conf`. |
+| Display is visible but extremely dim | Backlight sysfs node reports low brightness from the host session. | Inspect `/sys/class/backlight/*/brightness` and write a higher value up to `max_brightness`. |
+| Adreno device falls back to `pixman` | Freedreno/Turnip Vulkan ICD is missing in the chroot. | Ensure `mesa-vulkan-drivers` is installed via `setup-debian-phosh.sh` and `/usr/share/vulkan/icd.d/freedreno_icd.*.json` exists. |
+| Rotation applied but touch is misaligned | Digitizer axes differ from `SCREEN_TRANSFORM`. | Set `TOUCH_DEVICE_NAME` and test values from the `CALIBRATION_MATRIX` table above in `device.conf`. |
