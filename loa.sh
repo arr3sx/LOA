@@ -528,6 +528,16 @@ if [ "$LOA_WIFI_HANDOFF" = '1' ] && [ -f /etc/wpa_supplicant/wpa_supplicant.conf
     fi
 fi
 
+# Ensure root has a default unlock PIN (1234) if its shadow password is locked
+if [ -r /etc/shadow ]; then
+    root_hash=$(awk -F: '$1 == "root" {print $2; exit}' /etc/shadow 2>/dev/null)
+    case "$root_hash" in
+        ""|"!"|"*"|!*|[*]*)
+            echo "root:1234" | chpasswd 2>/dev/null || true
+            ;;
+    esac
+fi
+
 PHOSH_BIN='/usr/libexec/phosh'
 [ -x "$PHOSH_BIN" ] || PHOSH_BIN=$(command -v phosh || echo '/usr/libexec/phosh')
 
@@ -549,51 +559,19 @@ launch_phosh() {
                 gsettings set org.gnome.desktop.screensaver idle-activation-enabled false 2>/dev/null || true
                 gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type "nothing" 2>/dev/null || true
                 gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type "nothing" 2>/dev/null || true
-                gsettings set org.gnome.settings-daemon.plugins.power power-button-action "nothing" 2>/dev/null || true
                 if [ "${LOA_LOCK_ORIENTATION:-0}" = "1" ]; then
                     gsettings set org.gnome.settings-daemon.peripherals.touchscreen orientation-lock true 2>/dev/null || true
                 fi
             fi
 
-            # Guard against accidental panel DPMS blanking (power key) and inverted landscape toggle
-            if [ -n "${LOA_DRM_OUTPUT:-}" ] && command -v wlr-randr >/dev/null 2>&1; then
+            # Apply configured transform once after startup so saved dconf state cannot flip it
+            if [ -n "${LOA_DRM_OUTPUT:-}" ] && [ "${LOA_SCREEN_TRANSFORM:-normal}" != "normal" ] && command -v wlr-randr >/dev/null 2>&1; then
                 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
-                while kill -0 "$PHOC_PID" 2>/dev/null; do
-                    out_info=$(wlr-randr 2>/dev/null | awk -v out="$LOA_DRM_OUTPUT" "
-                        \$1 == out { in_out = 1; next }
-                        in_out && /^[^ ]/ { in_out = 0 }
-                        in_out && /Enabled:/ { print \"en=\" \$2 }
-                        in_out && /Transform:/ { print \"tr=\" \$2 }
-                    ")
-                    case "$out_info" in
-                        *en=no*)
-                            wlr-randr --output "$LOA_DRM_OUTPUT" --on --transform "${LOA_SCREEN_TRANSFORM:-normal}" 2>/dev/null || true
-                            for bl in /sys/class/backlight/*; do
-                                [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
-                                cur=$(cat "$bl/brightness" 2>/dev/null)
-                                max=$(cat "$bl/max_brightness" 2>/dev/null)
-                                if [ "${cur:-0}" -eq 0 ] 2>/dev/null && [ "${max:-0}" -gt 0 ] 2>/dev/null; then
-                                    echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
-                                fi
-                            done
-                            ;;
-                    esac
-                    if [ "${LOA_SCREEN_TRANSFORM:-normal}" = "270" ]; then
-                        case "$out_info" in
-                            *tr=90*)
-                                wlr-randr --output "$LOA_DRM_OUTPUT" --transform 270 2>/dev/null || true
-                                ;;
-                        esac
-                    fi
-                    sleep 1
-                done
+                wlr-randr --output "$LOA_DRM_OUTPUT" --transform "$LOA_SCREEN_TRANSFORM" 2>/dev/null || true
             fi
         ) &
-        GUARD_PID=$!
         wait "$PHOC_PID"
-        rc=$?
-        kill "$GUARD_PID" 2>/dev/null || true
-        return "$rc"
+        return $?
     '
 }
 

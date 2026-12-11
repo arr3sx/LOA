@@ -35,6 +35,7 @@ apt-get install -y --no-install-recommends \
     xwayland \
     wlr-randr \
     fonts-dejavu-core \
+    librsvg2-common \
     mesa-vulkan-drivers \
     libgl1-mesa-dri \
     libegl-mesa0 \
