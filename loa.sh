@@ -437,6 +437,8 @@ GPU_VENDOR='$GPU_VENDOR'
 LOA_WIFI_HANDOFF='$LOA_WIFI_HANDOFF'
 PHOC_CFG_FLAG='$PHOC_CFG_FLAG'
 LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
+LOA_DRM_OUTPUT='$DRM_OUTPUT'
+LOA_SCREEN_TRANSFORM='$SCREEN_TRANSFORM'
 ENVEOF
 
 cat > "$DEBIAN_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
@@ -493,6 +495,8 @@ if [ "$REQUESTED_RENDERER" = 'vulkan' ] && [ "$GPU_VENDOR" = 'adreno' ]; then
         export TU_DEBUG=noconform
         export GALLIUM_DRIVER=zink
         export MESA_LOADER_DRIVER_OVERRIDE=zink
+        export MESA_VK_WSI_PRESENT_MODE=fifo
+        export WLR_DRM_NO_MODIFIERS=1
         # wlroots Vulkan renderer requires matching DRM render node; GLES2 over Zink uses Turnip KGSL directly
         export WLR_RENDERER=gles2
     else
@@ -528,15 +532,21 @@ PHOSH_BIN='/usr/libexec/phosh'
 [ -x "$PHOSH_BIN" ] || PHOSH_BIN=$(command -v phosh || echo '/usr/libexec/phosh')
 
 export LOA_LOCK_ORIENTATION
+export LOA_DRM_OUTPUT
+export LOA_SCREEN_TRANSFORM
 export LOA_PHOC_CFG_FLAG="$PHOC_CFG_FLAG"
 export LOA_PHOSH_BIN="$PHOSH_BIN"
 
 launch_phosh() {
     dbus-run-session -- /bin/sh -c '
+        phoc -S $LOA_PHOC_CFG_FLAG -E "$LOA_PHOSH_BIN -U" &
+        PHOC_PID=$!
         (
             sleep 3
             if command -v gsettings >/dev/null 2>&1; then
                 gsettings set org.gnome.desktop.session idle-delay 0 2>/dev/null || true
+                gsettings set org.gnome.desktop.screensaver lock-enabled false 2>/dev/null || true
+                gsettings set org.gnome.desktop.screensaver idle-activation-enabled false 2>/dev/null || true
                 gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type "nothing" 2>/dev/null || true
                 gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type "nothing" 2>/dev/null || true
                 gsettings set org.gnome.settings-daemon.plugins.power power-button-action "nothing" 2>/dev/null || true
@@ -544,8 +554,46 @@ launch_phosh() {
                     gsettings set org.gnome.settings-daemon.peripherals.touchscreen orientation-lock true 2>/dev/null || true
                 fi
             fi
+
+            # Guard against accidental panel DPMS blanking (power key) and inverted landscape toggle
+            if [ -n "${LOA_DRM_OUTPUT:-}" ] && command -v wlr-randr >/dev/null 2>&1; then
+                export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+                while kill -0 "$PHOC_PID" 2>/dev/null; do
+                    out_info=$(wlr-randr 2>/dev/null | awk -v out="$LOA_DRM_OUTPUT" "
+                        \$1 == out { in_out = 1; next }
+                        in_out && /^[^ ]/ { in_out = 0 }
+                        in_out && /Enabled:/ { print \"en=\" \$2 }
+                        in_out && /Transform:/ { print \"tr=\" \$2 }
+                    ")
+                    case "$out_info" in
+                        *en=no*)
+                            wlr-randr --output "$LOA_DRM_OUTPUT" --on --transform "${LOA_SCREEN_TRANSFORM:-normal}" 2>/dev/null || true
+                            for bl in /sys/class/backlight/*; do
+                                [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
+                                cur=$(cat "$bl/brightness" 2>/dev/null)
+                                max=$(cat "$bl/max_brightness" 2>/dev/null)
+                                if [ "${cur:-0}" -eq 0 ] 2>/dev/null && [ "${max:-0}" -gt 0 ] 2>/dev/null; then
+                                    echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
+                                fi
+                            done
+                            ;;
+                    esac
+                    if [ "${LOA_SCREEN_TRANSFORM:-normal}" = "270" ]; then
+                        case "$out_info" in
+                            *tr=90*)
+                                wlr-randr --output "$LOA_DRM_OUTPUT" --transform 270 2>/dev/null || true
+                                ;;
+                        esac
+                    fi
+                    sleep 1
+                done
+            fi
         ) &
-        exec phoc -S $LOA_PHOC_CFG_FLAG -E "$LOA_PHOSH_BIN -U"
+        GUARD_PID=$!
+        wait "$PHOC_PID"
+        rc=$?
+        kill "$GUARD_PID" 2>/dev/null || true
+        return "$rc"
     '
 }
 
@@ -638,7 +686,7 @@ XORGEOF
 
 launch_phosh
 RC=$?
-if [ "$RC" -ne 0 ] && [ "$WLR_RENDERER" = 'vulkan' ] && [ -n "$FREEDRENO_ICD" ]; then
+if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && [ "$WLR_RENDERER" = 'vulkan' ] && [ -n "$FREEDRENO_ICD" ]; then
     echo "[LOA] Vulkan renderer failed (code $RC); retrying with GLES2 over Zink (Turnip KGSL)..."
     export WLR_RENDERER=gles2
     export GALLIUM_DRIVER=zink
@@ -647,27 +695,27 @@ if [ "$RC" -ne 0 ] && [ "$WLR_RENDERER" = 'vulkan' ] && [ -n "$FREEDRENO_ICD" ];
     RC=$?
 fi
 
-if [ "$RC" -ne 0 ] && [ "$WLR_RENDERER" != 'pixman' ]; then
+if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && [ "$WLR_RENDERER" != 'pixman' ]; then
     echo "[LOA] Primary renderer ($WLR_RENDERER) exited with code $RC; retrying with pixman fallback..."
-    unset VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
+    unset VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE MESA_VK_WSI_PRESENT_MODE WLR_DRM_NO_MODIFIERS
     export WLR_RENDERER=pixman
     export LIBGL_ALWAYS_SOFTWARE=1
     launch_phosh
     RC=$?
 fi
 
-if [ "$RC" -ne 0 ] && command -v weston >/dev/null 2>&1; then
+if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && command -v weston >/dev/null 2>&1; then
     echo "[LOA] Direct DRM wlroots backend failed (code $RC); attempting Weston nested fallback..."
-    unset VK_ICD_FILENAMES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
+    unset VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE MESA_VK_WSI_PRESENT_MODE WLR_DRM_NO_MODIFIERS
     export WLR_RENDERER=pixman
     export LIBGL_ALWAYS_SOFTWARE=1
     launch_weston_nested_phosh drm-backend.so
     RC=$?
 fi
 
-if [ "$RC" -ne 0 ]; then
+if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ]; then
     echo "[LOA] Attempting Xorg fbdev nested fallback..."
-    unset VK_ICD_FILENAMES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
+    unset VK_ICD_FILENAMES VK_DRIVER_FILES TU_DEBUG GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE MESA_VK_WSI_PRESENT_MODE WLR_DRM_NO_MODIFIERS
     export WLR_RENDERER=pixman
     export LIBGL_ALWAYS_SOFTWARE=1
     launch_xorg_nested_phosh
