@@ -402,7 +402,12 @@ evdev:name:${TOUCH_DEVICE_NAME}:*
 HWDBEOF
     HWDB_CMD="systemd-hwdb update"
 else
-    HWDB_CMD="true"
+    if [ -f "$DEBIAN_ROOT/etc/udev/hwdb.d/91-touch-transform.hwdb" ]; then
+        rm -f "$DEBIAN_ROOT/etc/udev/hwdb.d/91-touch-transform.hwdb"
+        HWDB_CMD="systemd-hwdb update"
+    else
+        HWDB_CMD="true"
+    fi
 fi
 
 PHOC_INI_HOST="$DEBIAN_ROOT/tmp/loa-phoc.ini"
