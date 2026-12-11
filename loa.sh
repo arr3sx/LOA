@@ -339,6 +339,7 @@ cleanup() {
     # Restore fatal flags and bring Android/AOSP services back up
     setprop init.svc_debug.no_fatal.surfaceflinger false 2>/dev/null || true
     setprop init.svc_debug.no_fatal.zygote false 2>/dev/null || true
+    setprop init.svc_debug.no_fatal.zygote_secondary false 2>/dev/null || true
     if [ "$COMPOSER_SERVICE" != "none" ]; then
         setprop "init.svc_debug.no_fatal.$COMPOSER_SERVICE" false 2>/dev/null || true
         start "$COMPOSER_SERVICE" 2>/dev/null || true
@@ -348,15 +349,19 @@ cleanup() {
     start surfaceflinger 2>/dev/null || true
     sleep 1
     start zygote 2>/dev/null || true
+    start zygote_secondary 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
 
 setprop init.svc_debug.no_fatal.surfaceflinger true
 setprop init.svc_debug.no_fatal.zygote true
+setprop init.svc_debug.no_fatal.zygote_secondary true
 [ "$COMPOSER_SERVICE" != "none" ] && setprop "init.svc_debug.no_fatal.$COMPOSER_SERVICE" true
 
 stop zygote
+stop zygote_secondary 2>/dev/null || true
+stop zygote64 2>/dev/null || true
 sleep 2
 
 if [ "$KILL_SYSTEM_SERVER" = "1" ] || [ "$KILL_SYSTEM_SERVER" = "auto" ]; then
