@@ -912,6 +912,24 @@ Autolock=false
 LockOnResume=false
 LOCKCEOF
 
+    # Configure Breeze icon theme and Maliit virtual keyboard for KWin Wayland
+    if ! grep -q '^Theme=' /root/.config/kdeglobals 2>/dev/null; then
+        cat >> /root/.config/kdeglobals << 'ICONEOF'
+
+[Icons]
+Theme=breeze
+ICONEOF
+    fi
+    if [ -f /usr/share/applications/com.github.maliit.keyboard.desktop ] && ! grep -q '^InputMethod=' /root/.config/kwinrc 2>/dev/null; then
+        cat >> /root/.config/kwinrc << 'KBDEOF'
+
+[Wayland]
+InputMethod=/usr/share/applications/com.github.maliit.keyboard.desktop
+VirtualKeyboardEnabled=true
+KBDEOF
+    fi
+    command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+
     if [ "$WLR_RENDERER" = 'pixman' ] && [ "$REQUESTED_RENDERER" != 'virpipe' ]; then
         export KWIN_COMPOSE=Q
     else
