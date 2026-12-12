@@ -915,7 +915,7 @@ if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && command -v weston >/dev/null 2>&1; th
                 echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
             fi
         done
-        dbus-run-session -- weston --backend=drm-backend.so --use-pixman
+        WESTON_DISABLE_ATOMIC=1 dbus-run-session -- weston --backend=drm-backend.so --use-pixman
         RC=$?
     fi
 fi
