@@ -40,6 +40,8 @@ fi
 
 if [ "$PROBE_ONLY" -eq 0 ] && command -v setenforce >/dev/null 2>&1; then
     setenforce 0 2>/dev/null || true
+    # Prevent Android Rescue Party from rebooting the device when stopping zygote/surfaceflinger
+    setprop persist.sys.disable_rescue true 2>/dev/null || true
 fi
 
 # ----------------------------------------------------------------------------
@@ -602,7 +604,11 @@ for ev_dev in /sys/class/input/event*; do
     [ -n "$majmin" ] || continue
     if [ ! -f "/run/udev/data/c$majmin" ]; then
         ev_name=$(basename "$ev_dev")
+        dev_phys_name=$(cat "$ev_dev/device/name" 2>/dev/null || true)
         printf 'E:ID_SEAT=seat0\nE:SUBSYSTEM=input\nE:DEVNAME=/dev/input/%s\nE:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\nE:ID_INPUT_KEY=1\nG:seat\nQ:seat\n' "$ev_name" > "/run/udev/data/c$majmin"
+        if [ -n "${TOUCH_CALIBRATION_MATRIX:-}" ] && [ -n "${TOUCH_NAME:-}" ] && [ "$dev_phys_name" = "$TOUCH_NAME" ]; then
+            printf 'E:LIBINPUT_CALIBRATION_MATRIX=%s\n' "$TOUCH_CALIBRATION_MATRIX" >> "/run/udev/data/c$majmin"
+        fi
     fi
 done
 
