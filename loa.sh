@@ -980,7 +980,11 @@ transform=rotate-${LOA_SCREEN_TRANSFORM}
 WCFGEOF
             weston_cfg_flag="--config=/tmp/loa-weston.ini"
         fi
-        WESTON_DISABLE_ATOMIC=1 weston $weston_cfg_flag --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
+        if [ "$GPU_VENDOR" = 'adreno' ]; then
+            weston $weston_cfg_flag --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
+        else
+            WESTON_DISABLE_ATOMIC=1 weston $weston_cfg_flag --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
+        fi
         WPID=$!
         for _i in 1 2 3 4 5 6 7 8 9 10; do
             [ -S /tmp/runtime/weston-0 ] && break
