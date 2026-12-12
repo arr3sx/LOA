@@ -27,6 +27,7 @@ echo "[LOA] Installing KDE Plasma Mobile, KWin Wayland, seatd, and system utilit
 apt-get install -y --no-install-recommends \
     plasma-mobile \
     plasma-mobile-tweaks \
+    qml6-module-org-kde-kirigamiaddons-formcard \
     kwin-wayland \
     maliit-keyboard \
     konsole \
