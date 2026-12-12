@@ -932,7 +932,7 @@ launch_plasma_mobile() {
                     done
                     sleep 2
                     if ! pgrep -x plasmashell >/dev/null 2>&1; then
-                        WAYLAND_DISPLAY=wayland-0 PLASMA_PLATFORM=phone:handset QT_QUICK_CONTROLS_MOBILE=true \
+                        WAYLAND_DISPLAY=wayland-0 QT_QUICK_BACKEND=software PLASMA_PLATFORM=phone:handset QT_QUICK_CONTROLS_MOBILE=true \
                             plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &
                     fi
                 ) &
