@@ -401,7 +401,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            kwin_wayland|startplasma-mobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -TERM "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -411,7 +411,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            kwin_wayland|startplasma-mobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -KILL "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -882,7 +882,7 @@ XORGEOF
 
 launch_plasma_mobile() {
     command -v kwin_wayland >/dev/null 2>&1 || return 1
-    command -v startplasma-mobile >/dev/null 2>&1 || return 1
+    command -v startplasmamobile >/dev/null 2>&1 || return 1
 
     # Expose backlight control to Linux and ensure display is not stuck dim
     for bl in /sys/class/backlight/*; do
@@ -909,12 +909,12 @@ launch_plasma_mobile() {
     fi
 
     echo "[LOA] Starting KDE Plasma Mobile (KWin Wayland, KWIN_COMPOSE=$KWIN_COMPOSE)..."
-    dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasma-mobile
+    dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
     rc=$?
     if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$KWIN_COMPOSE" != 'Q' ]; then
         echo "[LOA] KWin OpenGL ES failed (code $rc); retrying with QPainter software compositor (KWIN_COMPOSE=Q)..."
         export KWIN_COMPOSE=Q
-        dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasma-mobile
+        dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
         rc=$?
     fi
     return "$rc"
@@ -922,7 +922,7 @@ launch_plasma_mobile() {
 
 RESOLVED_DESKTOP="${LOA_DESKTOP:-auto}"
 if [ "$RESOLVED_DESKTOP" = 'auto' ]; then
-    if command -v kwin_wayland >/dev/null 2>&1 && command -v startplasma-mobile >/dev/null 2>&1; then
+    if command -v kwin_wayland >/dev/null 2>&1 && command -v startplasmamobile >/dev/null 2>&1; then
         RESOLVED_DESKTOP='plasma-mobile'
     else
         RESOLVED_DESKTOP='phosh'
