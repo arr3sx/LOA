@@ -1189,6 +1189,9 @@ launch_denial() {
     if [ -f /usr/local/lib/libudev.so.1 ]; then
         export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
     fi
+    if [ -f /usr/local/lib/loa-drm-hz.so ]; then
+        export LD_PRELOAD="/usr/local/lib/loa-drm-hz.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
     echo "[LOA] Launching Denial WM (profile=$DENIAL_SHELL_PROFILE) directly on DRM/KMS via seatd..."
     dbus-run-session -- denial-session --device /dev/dri/card0 --no-polkit-agent
     return $?
@@ -1203,6 +1206,9 @@ launch_hyprland() {
     export AQ_NO_MODIFIERS=1
     if [ -f /usr/local/lib/libudev.so.1 ]; then
         export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
+    if [ -f /usr/local/lib/loa-drm-hz.so ]; then
+        export LD_PRELOAD="/usr/local/lib/loa-drm-hz.so${LD_PRELOAD:+:$LD_PRELOAD}"
     fi
     if [ "${WLR_RENDERER:-}" = 'pixman' ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = '1' ]; then
         export WLR_RENDERER_ALLOW_SOFTWARE=1
