@@ -921,15 +921,13 @@ Theme=breeze
 ICONEOF
     fi
     if command -v maliit-keyboard >/dev/null 2>&1; then
-        if [ ! -f /usr/share/applications/com.github.maliit.keyboard.desktop ]; then
-            cat > /usr/share/applications/com.github.maliit.keyboard.desktop << 'MDEOF'
+        cat > /usr/share/applications/com.github.maliit.keyboard.desktop << 'MDEOF'
 [Desktop Entry]
 Type=Application
 Name=Maliit Keyboard
-Exec=/usr/bin/maliit-keyboard
+Exec=env -u GALLIUM_DRIVER -u VTEST_SOCKET_NAME QT_QUICK_BACKEND=software /usr/bin/maliit-keyboard
 NoDisplay=true
 MDEOF
-        fi
         if ! grep -q '^InputMethod=' /root/.config/kwinrc 2>/dev/null; then
             cat >> /root/.config/kwinrc << 'KBDEOF'
 
@@ -939,7 +937,24 @@ VirtualKeyboardEnabled=true
 KBDEOF
         fi
     fi
-    command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+    if [ ! -e /etc/xdg/menus/applications.menu ]; then
+        mkdir -p /etc/xdg/menus
+        if [ -f /etc/xdg/menus/plasma-applications.menu ]; then
+            ln -sf /etc/xdg/menus/plasma-applications.menu /etc/xdg/menus/applications.menu
+        else
+            cat > /etc/xdg/menus/applications.menu << 'MENUEOF'
+<!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN"
+ "http://www.freedesktop.org/standards/menu-spec/1.0/menu.dtd">
+<Menu>
+  <Name>Applications</Name>
+  <DefaultAppDirs/>
+  <DefaultDirectoryDirs/>
+  <Include><All/></Include>
+</Menu>
+MENUEOF
+        fi
+    fi
+    command -v kbuildsycoca6 >/dev/null 2>&1 && XDG_DATA_DIRS=/usr/local/share:/usr/share kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 
     if [ "$WLR_RENDERER" = 'pixman' ] && [ "$REQUESTED_RENDERER" != 'virpipe' ]; then
         export KWIN_COMPOSE=Q
