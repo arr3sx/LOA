@@ -638,6 +638,7 @@ sleep 1
 export SEATD_SOCK=/run/seatd.sock
 
 if [ "$LOA_WIFI_HANDOFF" = '1' ] && [ -f /etc/wpa_supplicant/wpa_supplicant.conf ] && command -v wpa_supplicant >/dev/null 2>&1; then
+    ip addr flush dev wlan0 2>/dev/null || true
     ip link set wlan0 up 2>/dev/null || true
     wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant/wpa_supplicant.conf 2>/dev/null || true
     if command -v dhcpcd >/dev/null 2>&1; then
