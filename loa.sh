@@ -611,6 +611,51 @@ for ev_dev in /sys/class/input/event*; do
         fi
     fi
 done
+for bl_dev in /sys/class/backlight/*; do
+    [ -d "$bl_dev" ] || continue
+    bl_name=$(basename "$bl_dev")
+    chmod 666 "$bl_dev/brightness" 2>/dev/null || true
+    if [ ! -f "/run/udev/data/+backlight:$bl_name" ]; then
+        printf 'E:SUBSYSTEM=backlight\nE:ID_SEAT=seat0\nG:seat\nG:uaccess\n' > "/run/udev/data/+backlight:$bl_name"
+    fi
+done
+
+# Lightweight KEY_POWER hardware backlight toggle (sleep/wake without systemd-logind)
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import glob, os, struct, select
+evs = []
+for p in sorted(glob.glob("/dev/input/event*")):
+    try:
+        evs.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
+bls = [b for b in glob.glob("/sys/class/backlight/*") if os.path.exists(b + "/brightness") and os.path.exists(b + "/max_brightness")]
+saved = {}
+while evs and bls:
+    r, _, _ = select.select(evs, [], [], 5.0)
+    for fd in r:
+        try:
+            data = os.read(fd, 24 * 16)
+        except OSError:
+            continue
+        for i in range(0, len(data) - 23, 24):
+            _, _, ev_type, ev_code, ev_val = struct.unpack("qqHHi", data[i:i+24])
+            if ev_type == 1 and ev_code == 116 and ev_val == 1:
+                for b in bls:
+                    try:
+                        cur = int(open(b + "/brightness").read().strip())
+                        mx = int(open(b + "/max_brightness").read().strip())
+                        if cur > 0:
+                            saved[b] = cur
+                            open(b + "/brightness", "w").write("0")
+                        else:
+                            open(b + "/brightness", "w").write(str(saved.get(b, max(1, mx * 75 // 100))))
+                    except Exception:
+                        pass
+' >/dev/null 2>&1 &
+    POWER_TOGGLE_PID=$!
+fi
 
 export XDG_RUNTIME_DIR=/tmp/runtime
 export TMPDIR=/tmp
@@ -1105,7 +1150,14 @@ launch_denial() {
     export XDG_CURRENT_DESKTOP=Denial
     export XDG_SESSION_TYPE=wayland
     export XDG_SESSION_DESKTOP=denial
-    export DENIAL_SHELL_PROFILE="${DENIAL_SHELL_PROFILE:-desktop}"
+    if [ -z "${DENIAL_SHELL_PROFILE:-}" ] || [ "${DENIAL_SHELL_PROFILE:-}" = 'auto' ]; then
+        case "${SCREEN_TRANSFORM:-normal}" in
+            90|270) export DENIAL_SHELL_PROFILE=desktop ;;
+            *)      export DENIAL_SHELL_PROFILE=mobile ;;
+        esac
+    else
+        export DENIAL_SHELL_PROFILE="$DENIAL_SHELL_PROFILE"
+    fi
     if [ -f /usr/local/lib/libudev.so.1 ]; then
         export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
     fi
@@ -1134,7 +1186,9 @@ launch_hyprland() {
 
 RESOLVED_DESKTOP="${LOA_DESKTOP:-auto}"
 if [ "$RESOLVED_DESKTOP" = 'auto' ]; then
-    if command -v Hyprland >/dev/null 2>&1 && ! command -v startplasmamobile >/dev/null 2>&1 && ! command -v phosh >/dev/null 2>&1; then
+    if command -v denial-session >/dev/null 2>&1; then
+        RESOLVED_DESKTOP='denial'
+    elif command -v Hyprland >/dev/null 2>&1 && ! command -v startplasmamobile >/dev/null 2>&1 && ! command -v phosh >/dev/null 2>&1; then
         RESOLVED_DESKTOP='hyprland'
     elif command -v kwin_wayland >/dev/null 2>&1 && command -v startplasmamobile >/dev/null 2>&1; then
         RESOLVED_DESKTOP='plasma-mobile'
