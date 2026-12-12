@@ -42,6 +42,7 @@ apt-get install -y --no-install-recommends \
     wlr-randr \
     fonts-dejavu-core \
     librsvg2-common \
+    qt6-svg-plugins \
     mesa-vulkan-drivers \
     libgl1-mesa-dri \
     libegl-mesa0 \
