@@ -605,7 +605,7 @@ if [ "$REQUESTED_RENDERER" = 'vulkan' ] && [ "$GPU_VENDOR" = 'adreno' ]; then
         export TU_DEBUG=noconform
         export GALLIUM_DRIVER=zink
         export MESA_LOADER_DRIVER_OVERRIDE=zink
-        export MESA_VK_WSI_PRESENT_MODE=fifo
+        export MESA_VK_WSI_PRESENT_MODE=mailbox
         export WLR_DRM_NO_MODIFIERS=1
         # wlroots Vulkan renderer requires matching DRM render node; GLES2 over Zink uses Turnip KGSL directly
         export WLR_RENDERER=gles2
