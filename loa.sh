@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # ============================================================================
 #  LOA (Linux on Android) - Autonomous Universal DRM/KMS Launcher
-#  Starts a Debian + Phosh Wayland session on rooted Android/AOSP devices
-#  without device-specific builds or system modification.
+#  Starts a Debian + KDE Plasma Mobile (or Phosh) Wayland session on rooted
+#  Android/AOSP devices without device-specific builds or system modification.
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -283,6 +283,7 @@ detect_touch_device
 detect_gpu_profile
 
 SCREEN_TRANSFORM="${SCREEN_TRANSFORM:-normal}"
+LOA_DESKTOP="${LOA_DESKTOP:-auto}"
 KILL_SYSTEM_SERVER="${KILL_SYSTEM_SERVER:-auto}"
 LOA_WIFI_HANDOFF="${LOA_WIFI_HANDOFF:-0}"
 ADDED_MAIN_RULE=0
@@ -325,6 +326,7 @@ echo "[LOA] Composer service: $COMPOSER_SERVICE"
 echo "[LOA] DRM output      : ${DRM_OUTPUT:-auto/unspecified} (transform: $SCREEN_TRANSFORM)"
 echo "[LOA] Touch device    : ${TOUCH_DEVICE_NAME:-auto/none}"
 echo "[LOA] GPU profile     : $GPU_VENDOR -> renderer=$RESOLVED_RENDERER"
+echo "[LOA] Desktop session : $LOA_DESKTOP"
 echo "[LOA] Selected method : $SELECTED_METHOD"
 
 if [ "$PROBE_ONLY" -eq 1 ]; then
@@ -399,7 +401,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            phosh|phoc|weston|Xorg|squeekboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            kwin_wayland|startplasma-mobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -TERM "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -409,7 +411,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            phosh|phoc|weston|Xorg|squeekboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            kwin_wayland|startplasma-mobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -KILL "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -545,6 +547,7 @@ PHOC_CFG_FLAG='$PHOC_CFG_FLAG'
 LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
 LOA_DRM_OUTPUT='$DRM_OUTPUT'
 LOA_SCREEN_TRANSFORM='$SCREEN_TRANSFORM'
+LOA_DESKTOP='$LOA_DESKTOP'
 ENVEOF
 
 cat > "$DEBIAN_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
@@ -877,8 +880,62 @@ XORGEOF
     return "$rc"
 }
 
-launch_phosh
-RC=$?
+launch_plasma_mobile() {
+    command -v kwin_wayland >/dev/null 2>&1 || return 1
+    command -v startplasma-mobile >/dev/null 2>&1 || return 1
+
+    # Expose backlight control to Linux and ensure display is not stuck dim
+    for bl in /sys/class/backlight/*; do
+        [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
+        chmod 666 "$bl/brightness" 2>/dev/null || true
+        cur=$(cat "$bl/brightness" 2>/dev/null)
+        max=$(cat "$bl/max_brightness" 2>/dev/null)
+        if [ "${max:-0}" -gt 0 ] 2>/dev/null && [ "${cur:-0}" -lt "$((max / 5))" ] 2>/dev/null; then
+            echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
+        fi
+    done
+
+    export KWIN_DRM_DEVICES=/dev/dri/card0
+    export QT_QPA_PLATFORM=wayland
+    export XDG_SESSION_TYPE=wayland
+    export XDG_CURRENT_DESKTOP=KDE
+    export PLASMA_USE_QT_SCALING=1
+    export QT_IM_MODULE=maliit
+
+    if [ "$WLR_RENDERER" = 'pixman' ] || [ "$REQUESTED_RENDERER" = 'virpipe' ]; then
+        export KWIN_COMPOSE=Q
+    else
+        export KWIN_COMPOSE=O2ES
+    fi
+
+    echo "[LOA] Starting KDE Plasma Mobile (KWin Wayland, KWIN_COMPOSE=$KWIN_COMPOSE)..."
+    dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasma-mobile
+    rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$KWIN_COMPOSE" != 'Q' ]; then
+        echo "[LOA] KWin OpenGL ES failed (code $rc); retrying with QPainter software compositor (KWIN_COMPOSE=Q)..."
+        export KWIN_COMPOSE=Q
+        dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasma-mobile
+        rc=$?
+    fi
+    return "$rc"
+}
+
+RESOLVED_DESKTOP="${LOA_DESKTOP:-auto}"
+if [ "$RESOLVED_DESKTOP" = 'auto' ]; then
+    if command -v kwin_wayland >/dev/null 2>&1 && command -v startplasma-mobile >/dev/null 2>&1; then
+        RESOLVED_DESKTOP='plasma-mobile'
+    else
+        RESOLVED_DESKTOP='phosh'
+    fi
+fi
+
+if [ "$RESOLVED_DESKTOP" = 'plasma-mobile' ]; then
+    launch_plasma_mobile
+    RC=$?
+else
+    launch_phosh
+    RC=$?
+fi
 if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && [ "$WLR_RENDERER" = 'vulkan' ] && [ -n "$FREEDRENO_ICD" ]; then
     echo "[LOA] Vulkan renderer failed (code $RC); retrying with GLES2 over Zink (Turnip KGSL)..."
     export WLR_RENDERER=gles2

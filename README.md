@@ -2,15 +2,16 @@
 
 ![A tablet running Debian natively via DRM/KMS](./media/20260704_000004.jpg.jpeg)
 
-**LOA (Linux on Android)** is a universal, device-agnostic framework for running a full **Debian + Phosh** Wayland desktop natively on Android and AOSP-based devices via DRM/KMS, without removing the host operating system or requiring device-specific kernel or system builds.
+**LOA (Linux on Android)** is a universal, device-agnostic framework for running a full **Debian + KDE Plasma Mobile** (or **Phosh**) Wayland desktop natively on Android and AOSP-based devices via DRM/KMS, without removing the host operating system or requiring device-specific kernel or system builds.
 
 ## Core Architecture & Philosophy
 
 - **Universal Compatibility:** Designed for any Android or AOSP-based device with kernel DRM/KMS support and root access.
 - **Zero Host Modification:** Preserves the existing Android/AOSP installation without flashing custom kernels or modifying system partitions.
 - **Autonomous Runtime Detection:** Automatically detects the composer HAL service, active DRM display output, panel backlight, touchscreen input device, and GPU acceleration capabilities at launch (`device.conf` is optional for overrides).
-- **Hardware Acceleration:** Automatically configures Mesa Turnip + Zink (`vulkan`) on supported Qualcomm Adreno devices when Vulkan ICDs are installed, with safe fallback to software rendering (`pixman`) where kernel/userspace GPU drivers are unavailable.
-- **Phosh Desktop Environment:** Uses `phoc` (wlroots-based Wayland compositor), `phosh`, and `squeekboard` for a mobile-first Linux desktop experience.
+- **Hardware Acceleration:** Prioritizes official drivers — Mesa Turnip KGSL + Zink on Qualcomm Adreno, mainline Mesa GBM/GLES2 where available, or official ARM `libmali` — with automatic fallback to `virgl_test_server_android` (`virpipe`), software rendering (`pixman` / KWin `QPainter`), and standalone Weston DRM.
+- **KDE Plasma Mobile & Phosh:** Defaults to **KDE Plasma Mobile** (`kwin_wayland` + `startplasma-mobile` + `maliit-keyboard`) when installed, with full support for **Phosh** (`phoc` + `phosh` + `squeekboard`) via `LOA_DESKTOP=phosh`.
+- **Hardware Probe Mode:** Run `/data/local/tmp/loa.sh --probe` to inspect detected display backends, GPU profiles, and the selected rendering method without stopping Android/AOSP services.
 
 ## Quick Start
 
@@ -18,12 +19,12 @@
    ```bash
    python3 ../android_chroot/android_chroot.py -d debian -r trixie
    ```
-2. **Provision Debian + Phosh inside the chroot:**
+2. **Provision Debian + KDE Plasma Mobile inside the chroot** (or use `setup-debian-phosh.sh` for Phosh):
    ```bash
-   adb push setup-debian-phosh.sh /data/local/chroot/debian/root/setup-debian-phosh.sh
-   adb shell "su -c '/data/local/bin/android_chroot debian'"
+   adb push setup-debian-plasma-mobile.sh /data/local/tmp/setup-debian-plasma-mobile.sh
+   adb shell "su -c 'cp /data/local/tmp/setup-debian-plasma-mobile.sh /data/local/chroot/debian/root/ && /data/local/bin/android_chroot_debian'"
    # Inside chroot:
-   bash /root/setup-debian-phosh.sh
+   sh /root/setup-debian-plasma-mobile.sh
    ```
 3. **Launch LOA from an Android/AOSP root shell:**
    ```bash

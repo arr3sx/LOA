@@ -30,9 +30,15 @@ CALIBRATION_MATRIX=""
 DRM_OUTPUT="auto"
 SCREEN_TRANSFORM="normal"
 
-# Graphics renderer selection ("auto", "vulkan", "gles2", "pixman").
-# "auto" selects Turnip + Zink (Vulkan) on Qualcomm Adreno when KGSL-capable ICDs are
-# installed, DRM render-node GLES2 where supported, or software pixman safely.
+# Desktop session selection ("auto", "plasma-mobile", "phosh").
+# "auto" prefers KDE Plasma Mobile when kwin_wayland and startplasma-mobile are installed,
+# otherwise launches Phosh.
+LOA_DESKTOP="auto"
+
+# Graphics renderer selection ("auto", "vulkan", "gles2", "libmali", "virpipe", "pixman").
+# "auto" selects official Turnip KGSL + Zink on Qualcomm Adreno, mainline Mesa GLES2 where
+# available, official ARM libmali GBM/Wayland if installed, Android Bionic virgl_test_server
+# (virpipe) when present, or software pixman safely.
 LOA_RENDERER="auto"
 
 # Optional Wi-Fi handoff inside the chroot ("0" or "1").
