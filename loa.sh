@@ -195,12 +195,17 @@ detect_gpu_profile() {
     fi
 
     VIRGL_SERVER_BIN=""
+    VIRGL_LIB_DIR=""
     for vbin in \
+        /data/local/tmp/loa-virgl/libexec/virglrenderer/virgl_test_server \
         /data/local/tmp/virgl_test_server_android \
         /data/local/bin/virgl_test_server_android \
         /data/data/com.termux/files/usr/bin/virgl_test_server_android; do
         if [ -x "$vbin" ]; then
             VIRGL_SERVER_BIN="$vbin"
+            if [ "$vbin" = "/data/local/tmp/loa-virgl/libexec/virglrenderer/virgl_test_server" ]; then
+                VIRGL_LIB_DIR="/data/local/tmp/loa-virgl/lib:/data/local/tmp/loa-virgl/libexec/virglrenderer:/data/local/tmp/loa-virgl/opt/angle-android/vulkan"
+            fi
             break
         fi
     done
@@ -478,7 +483,11 @@ VIRGL_PID=""
 if [ "$RESOLVED_RENDERER" = "virpipe" ] && [ -n "$VIRGL_SERVER_BIN" ]; then
     rm -f "$DEBIAN_ROOT/tmp/.virgl_test" 2>/dev/null || true
     echo "[LOA] Starting Android Bionic GPU server ($VIRGL_SERVER_BIN) for Mesa virpipe..."
-    "$VIRGL_SERVER_BIN" --use-egl-surfaceless --socket-path "$DEBIAN_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+    if [ -n "$VIRGL_LIB_DIR" ]; then
+        LD_LIBRARY_PATH="$VIRGL_LIB_DIR" "$VIRGL_SERVER_BIN" --use-gles --use-egl-surfaceless --socket-path "$DEBIAN_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+    else
+        "$VIRGL_SERVER_BIN" --use-gles --use-egl-surfaceless --socket-path "$DEBIAN_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+    fi
     VIRGL_PID=$!
     sleep 1
     chmod 666 "$DEBIAN_ROOT/tmp/.virgl_test" 2>/dev/null || true
@@ -798,11 +807,16 @@ launch_weston_nested_phosh() {
         kill "$WESTON_PID" 2>/dev/null || true
         return 1
     fi
+    t_start=$(date +%s 2>/dev/null || echo 0)
     WAYLAND_DISPLAY="$outer_display" WLR_BACKENDS=wayland WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 \
         dbus-run-session -- phoc -E "$PHOSH_BIN -U"
     rc=$?
+    t_end=$(date +%s 2>/dev/null || echo 0)
     kill "$WESTON_PID" 2>/dev/null || true
     wait "$WESTON_PID" 2>/dev/null || true
+    if [ "$rc" -eq 0 ] && [ "$((t_end - t_start))" -lt 5 ]; then
+        rc=1
+    fi
     return "$rc"
 }
 
@@ -890,6 +904,20 @@ if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && command -v weston >/dev/null 2>&1; th
     export LIBGL_ALWAYS_SOFTWARE=1
     launch_weston_nested_phosh drm-backend.so
     RC=$?
+    if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ]; then
+        echo "[LOA] Nested Phosh failed on Weston (code $RC); launching standalone Weston DRM desktop..."
+        for bl in /sys/class/backlight/*; do
+            [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
+            chmod 666 "$bl/brightness" 2>/dev/null || true
+            cur=$(cat "$bl/brightness" 2>/dev/null)
+            max=$(cat "$bl/max_brightness" 2>/dev/null)
+            if [ "${max:-0}" -gt 0 ] 2>/dev/null && [ "${cur:-0}" -lt "$((max / 5))" ] 2>/dev/null; then
+                echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
+            fi
+        done
+        dbus-run-session -- weston --backend=drm-backend.so --use-pixman
+        RC=$?
+    fi
 fi
 
 if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ]; then
