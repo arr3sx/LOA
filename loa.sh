@@ -913,8 +913,17 @@ launch_plasma_mobile() {
     rc=$?
     if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && command -v weston >/dev/null 2>&1; then
         echo "[LOA] Direct KWin DRM failed (code $rc; logind unavailable); launching KWin + Plasma Mobile inside Weston DRM (KWIN_COMPOSE=$KWIN_COMPOSE)..."
-        rm -f /tmp/runtime/wayland-* /tmp/runtime/weston-* 2>/dev/null || true
-        WESTON_DISABLE_ATOMIC=1 weston --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
+        rm -f /tmp/runtime/wayland-* /tmp/runtime/weston-* /tmp/loa-weston.ini 2>/dev/null || true
+        weston_cfg_flag=""
+        if [ -n "${LOA_DRM_OUTPUT:-}" ] && [ "${LOA_SCREEN_TRANSFORM:-normal}" != "normal" ]; then
+            cat > /tmp/loa-weston.ini << WCFGEOF
+[output]
+name=${LOA_DRM_OUTPUT}
+transform=rotate-${LOA_SCREEN_TRANSFORM}
+WCFGEOF
+            weston_cfg_flag="--config=/tmp/loa-weston.ini"
+        fi
+        WESTON_DISABLE_ATOMIC=1 weston $weston_cfg_flag --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
         WPID=$!
         for _i in 1 2 3 4 5 6 7 8 9 10; do
             [ -S /tmp/runtime/weston-0 ] && break
