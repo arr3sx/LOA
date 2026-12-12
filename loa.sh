@@ -1057,7 +1057,7 @@ WCFGEOF
   <windowRules>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none"/>
-      <action name="ToggleFullscreen"/>
+      <action name="Maximize"/>
     </windowRule>
   </windowRules>
 </labwc_config>
