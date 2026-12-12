@@ -619,6 +619,31 @@ for bl_dev in /sys/class/backlight/*; do
         printf 'E:SUBSYSTEM=backlight\nE:ID_SEAT=seat0\nG:seat\nG:uaccess\n' > "/run/udev/data/+backlight:$bl_name"
     fi
 done
+if [ -r /sys/class/net/wlan0/ifindex ]; then
+    wlan_idx=$(cat /sys/class/net/wlan0/ifindex 2>/dev/null || true)
+    if [ -n "$wlan_idx" ] && [ ! -f "/run/udev/data/n$wlan_idx" ]; then
+        printf 'E:SUBSYSTEM=net\nE:INTERFACE=wlan0\nE:ID_NET_DRIVER=wlan\nE:NM_UNMANAGED=0\n' > "/run/udev/data/n$wlan_idx"
+    fi
+fi
+
+# Start system D-Bus + NetworkManager (for Denial Settings Wi-Fi & desktop portals)
+if command -v dbus-daemon >/dev/null 2>&1; then
+    [ -f /usr/share/dbus-1/system.conf ] && sed -i '/<user>/d' /usr/share/dbus-1/system.conf 2>/dev/null || true
+    mkdir -p /run/dbus
+    rm -f /run/dbus/pid
+    dbus-daemon --system --fork 2>/dev/null || true
+    if command -v NetworkManager >/dev/null 2>&1; then
+        mkdir -p /etc/NetworkManager/conf.d
+        printf '[main]\nplugins=keyfile\n[keyfile]\nunmanaged-devices=none\n[device]\nwifi.scan-rand-mac-address=no\n' > /etc/NetworkManager/conf.d/99-loa-managed.conf
+        if [ -f /usr/local/lib/libudev.so.1 ]; then
+            LD_PRELOAD=/usr/local/lib/libudev.so.1 wpa_supplicant -u -s >/dev/null 2>&1 &
+            LD_PRELOAD=/usr/local/lib/libudev.so.1 NetworkManager --no-daemon >/dev/null 2>&1 &
+        else
+            wpa_supplicant -u -s >/dev/null 2>&1 &
+            NetworkManager --no-daemon >/dev/null 2>&1 &
+        fi
+    fi
+fi
 
 # Lightweight KEY_POWER hardware backlight toggle (sleep/wake without systemd-logind)
 if command -v python3 >/dev/null 2>&1; then

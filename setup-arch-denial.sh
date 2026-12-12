@@ -54,6 +54,7 @@ pacman -S --noconfirm --needed \
     ttf-dejavu \
     noto-fonts \
     wpa_supplicant \
+    networkmanager \
     dhcpcd \
     iproute2 \
     iw \
