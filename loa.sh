@@ -932,6 +932,9 @@ launch_plasma_mobile() {
                     done
                     sleep 2
                     if ! pgrep -x plasmashell >/dev/null 2>&1; then
+                        [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && \
+                            /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 &
+                        sleep 1
                         WAYLAND_DISPLAY=wayland-0 QT_QUICK_BACKEND=software PLASMA_PLATFORM=phone:handset QT_QUICK_CONTROLS_MOBILE=true \
                             plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &
                     fi

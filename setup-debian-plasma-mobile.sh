@@ -26,6 +26,7 @@ apt-get update
 echo "[LOA] Installing KDE Plasma Mobile, KWin Wayland, seatd, and system utilities..."
 apt-get install -y --no-install-recommends \
     plasma-mobile \
+    plasma-mobile-core \
     plasma-mobile-tweaks \
     qml6-module-org-kde-kirigamiaddons-formcard \
     kwin-wayland \
