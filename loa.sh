@@ -922,7 +922,7 @@ launch_plasma_mobile() {
             sleep 1
         done
         if [ -S /tmp/runtime/weston-0 ]; then
-            kwin_size_args="--fullscreen"
+            kwin_size_args=""
             for mfile in /sys/class/drm/card*-*/modes; do
                 [ -r "$mfile" ] || continue
                 mres=$(head -n 1 "$mfile" 2>/dev/null)
@@ -932,7 +932,7 @@ launch_plasma_mobile() {
                         kh="${mres#*x}"
                         kh="${kh%%[^0-9]*}"
                         if [ -n "$kw" ] && [ -n "$kh" ]; then
-                            kwin_size_args="--width $kw --height $kh --fullscreen"
+                            kwin_size_args="--width $kw --height $kh"
                             break
                         fi
                         ;;
