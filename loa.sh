@@ -577,12 +577,33 @@ for p in /proc/[0-9]*; do
     esac
 done
 if [ "$udev_running" -eq 0 ]; then
-    (/lib/systemd/systemd-udevd --daemon || /sbin/udevd --daemon) 2>/dev/null || true
+    (/usr/lib/systemd/systemd-udevd --daemon || /lib/systemd/systemd-udevd --daemon || /sbin/udevd --daemon) 2>/dev/null || true
     sleep 1
 fi
 udevadm trigger --subsystem-match=drm --action=add 2>/dev/null || true
 udevadm trigger --subsystem-match=input --action=add 2>/dev/null || true
 udevadm settle 2>/dev/null || sleep 1
+
+# Synthesize minimal udev database entries if systemd-udevd could not populate /run/udev/data
+mkdir -p /run/udev/data
+for drm_dev in /sys/class/drm/card[0-9]*; do
+    [ -r "$drm_dev/dev" ] || continue
+    case "$(basename "$drm_dev")" in *-*) continue ;; esac
+    majmin=$(cat "$drm_dev/dev" 2>/dev/null)
+    [ -n "$majmin" ] || continue
+    if [ ! -f "/run/udev/data/c$majmin" ]; then
+        printf 'E:ID_SEAT=seat0\nE:SUBSYSTEM=drm\nE:DEVNAME=/dev/dri/%s\nE:DEVTYPE=drm_minor\nG:seat\nG:uaccess\nQ:seat\nQ:uaccess\n' "$(basename "$drm_dev")" > "/run/udev/data/c$majmin"
+    fi
+done
+for ev_dev in /sys/class/input/event*; do
+    [ -r "$ev_dev/dev" ] || continue
+    majmin=$(cat "$ev_dev/dev" 2>/dev/null)
+    [ -n "$majmin" ] || continue
+    if [ ! -f "/run/udev/data/c$majmin" ]; then
+        ev_name=$(basename "$ev_dev")
+        printf 'E:ID_SEAT=seat0\nE:SUBSYSTEM=input\nE:DEVNAME=/dev/input/%s\nE:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\nE:ID_INPUT_KEY=1\nG:seat\nQ:seat\n' "$ev_name" > "/run/udev/data/c$majmin"
+    fi
+done
 
 export XDG_RUNTIME_DIR=/tmp/runtime
 export TMPDIR=/tmp
@@ -1078,6 +1099,9 @@ launch_hyprland() {
     export XDG_SESSION_DESKTOP=Hyprland
     export AQ_DRM_DEVICES="/dev/dri/card0"
     export AQ_NO_MODIFIERS=1
+    if [ -f /usr/local/lib/libudev.so.1 ]; then
+        export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
     if [ "${WLR_RENDERER:-}" = 'pixman' ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = '1' ]; then
         export WLR_RENDERER_ALLOW_SOFTWARE=1
     fi
