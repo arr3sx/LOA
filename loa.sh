@@ -38,12 +38,20 @@ if [ "$1" = "--probe" ] || [ "$1" = "-p" ]; then
     PROBE_ONLY=1
 fi
 
+if [ "$PROBE_ONLY" -eq 0 ] && command -v setenforce >/dev/null 2>&1; then
+    setenforce 0 2>/dev/null || true
+fi
+
 # ----------------------------------------------------------------------------
-# 3. Resolve Debian chroot root path
+# 3. Resolve Linux chroot root path (Debian, Arch Linux, or custom)
 # ----------------------------------------------------------------------------
 if [ -z "$DEBIAN_ROOT" ] || [ "$DEBIAN_ROOT" = "auto" ]; then
-    if [ -d "/data/local/chroot/debian" ]; then
+    if [ -n "${LOA_DISTRO:-}" ] && [ -d "/data/local/chroot/$LOA_DISTRO" ]; then
+        DEBIAN_ROOT="/data/local/chroot/$LOA_DISTRO"
+    elif [ -d "/data/local/chroot/debian" ]; then
         DEBIAN_ROOT="/data/local/chroot/debian"
+    elif [ -d "/data/local/chroot/archlinux" ]; then
+        DEBIAN_ROOT="/data/local/chroot/archlinux"
     elif [ -d "/data/local/debian" ]; then
         DEBIAN_ROOT="/data/local/debian"
     elif [ "$PROBE_ONLY" -eq 1 ]; then
@@ -401,7 +409,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -TERM "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -411,7 +419,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -KILL "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -1064,16 +1072,36 @@ LABRCEOF
     return "$rc"
 }
 
+launch_hyprland() {
+    ensure_backlight_on
+    export XDG_CURRENT_DESKTOP=Hyprland
+    export XDG_SESSION_TYPE=wayland
+    export XDG_SESSION_DESKTOP=Hyprland
+    export AQ_DRM_DEVICES="/dev/dri/card0"
+    export AQ_NO_MODIFIERS=1
+    if [ "${WLR_RENDERER:-}" = 'pixman' ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = '1' ]; then
+        export WLR_RENDERER_ALLOW_SOFTWARE=1
+    fi
+    echo "[LOA] Launching Hyprland directly on DRM/KMS via seatd..."
+    dbus-run-session -- Hyprland
+    return $?
+}
+
 RESOLVED_DESKTOP="${LOA_DESKTOP:-auto}"
 if [ "$RESOLVED_DESKTOP" = 'auto' ]; then
-    if command -v kwin_wayland >/dev/null 2>&1 && command -v startplasmamobile >/dev/null 2>&1; then
+    if command -v Hyprland >/dev/null 2>&1 && ! command -v startplasmamobile >/dev/null 2>&1 && ! command -v phosh >/dev/null 2>&1; then
+        RESOLVED_DESKTOP='hyprland'
+    elif command -v kwin_wayland >/dev/null 2>&1 && command -v startplasmamobile >/dev/null 2>&1; then
         RESOLVED_DESKTOP='plasma-mobile'
     else
         RESOLVED_DESKTOP='phosh'
     fi
 fi
 
-if [ "$RESOLVED_DESKTOP" = 'plasma-mobile' ]; then
+if [ "$RESOLVED_DESKTOP" = 'hyprland' ]; then
+    launch_hyprland
+    RC=$?
+elif [ "$RESOLVED_DESKTOP" = 'plasma-mobile' ]; then
     launch_plasma_mobile
     RC=$?
 else
