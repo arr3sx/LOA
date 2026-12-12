@@ -1052,7 +1052,7 @@ WCFGEOF
                 cat > /root/.config/labwc/rc.xml << LABRCEOF
 <?xml version="1.0"?>
 <labwc_config>
-  <touch mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}"/>
+  <touch mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}" mouseEmulation="yes"/>
   <windowRules>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none"/>
