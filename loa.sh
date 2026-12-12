@@ -902,20 +902,37 @@ launch_plasma_mobile() {
     export PLASMA_USE_QT_SCALING=1
     export QT_IM_MODULE=maliit
 
-    if [ "$WLR_RENDERER" = 'pixman' ] || [ "$REQUESTED_RENDERER" = 'virpipe' ]; then
+    if [ "$WLR_RENDERER" = 'pixman' ] && [ "$REQUESTED_RENDERER" != 'virpipe' ]; then
         export KWIN_COMPOSE=Q
     else
         export KWIN_COMPOSE=O2ES
     fi
 
-    echo "[LOA] Starting KDE Plasma Mobile (KWin Wayland, KWIN_COMPOSE=$KWIN_COMPOSE)..."
+    echo "[LOA] Starting KDE Plasma Mobile (KWin Wayland DRM, KWIN_COMPOSE=$KWIN_COMPOSE)..."
     dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
     rc=$?
-    if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$KWIN_COMPOSE" != 'Q' ]; then
-        echo "[LOA] KWin OpenGL ES failed (code $rc); retrying with QPainter software compositor (KWIN_COMPOSE=Q)..."
-        export KWIN_COMPOSE=Q
-        dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
-        rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && command -v weston >/dev/null 2>&1; then
+        echo "[LOA] Direct KWin DRM failed (code $rc; logind unavailable); launching KWin + Plasma Mobile inside Weston DRM (KWIN_COMPOSE=$KWIN_COMPOSE)..."
+        rm -f /tmp/runtime/wayland-* /tmp/runtime/weston-* 2>/dev/null || true
+        WESTON_DISABLE_ATOMIC=1 weston --backend=drm-backend.so --use-pixman --socket=weston-0 --shell=kiosk-shell.so &
+        WPID=$!
+        for _i in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S /tmp/runtime/weston-0 ] && break
+            kill -0 "$WPID" 2>/dev/null || break
+            sleep 1
+        done
+        if [ -S /tmp/runtime/weston-0 ]; then
+            dbus-run-session -- kwin_wayland --wayland-display=weston-0 --xwayland --exit-with-session=startplasmamobile
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$KWIN_COMPOSE" != 'Q' ]; then
+                echo "[LOA] KWin OpenGL ES failed (code $rc); retrying with QPainter (KWIN_COMPOSE=Q)..."
+                export KWIN_COMPOSE=Q
+                dbus-run-session -- kwin_wayland --wayland-display=weston-0 --xwayland --exit-with-session=startplasmamobile
+                rc=$?
+            fi
+        fi
+        kill "$WPID" 2>/dev/null || true
+        wait "$WPID" 2>/dev/null || true
     fi
     return "$rc"
 }
