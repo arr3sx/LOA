@@ -1053,7 +1053,7 @@ WCFGEOF
                 cat > /root/.config/labwc/rc.xml << LABRCEOF
 <?xml version="1.0"?>
 <labwc_config>
-  <touch deviceName="${LOA_TOUCH_DEVICE:-}" mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}" forceMouseEmulation="yes"/>
+  <touch deviceName="${LOA_TOUCH_DEVICE:-}" mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}" mouseEmulation="yes"/>
   <windowRules>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none"/>
@@ -1062,7 +1062,7 @@ WCFGEOF
   </windowRules>
 </labwc_config>
 LABRCEOF
-                dbus-run-session -- labwc -s "/bin/sh -c 'export KWIN_COMPOSE=O2ES; export LIBGL_ALWAYS_SOFTWARE=1; export GALLIUM_DRIVER=llvmpipe; unset MESA_LOADER_DRIVER_OVERRIDE MESA_VK_WSI_PRESENT_MODE; [ -n \"${LOA_DRM_OUTPUT:-}\" ] && [ \"${LOA_SCREEN_TRANSFORM:-normal}\" != \"normal\" ] && wlr-randr --output \"$LOA_DRM_OUTPUT\" --transform \"$LOA_SCREEN_TRANSFORM\" 2>/dev/null || true; startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
+                dbus-run-session -- labwc -s "/bin/sh -c 'unset MESA_VK_WSI_PRESENT_MODE; [ -n \"${LOA_DRM_OUTPUT:-}\" ] && [ \"${LOA_SCREEN_TRANSFORM:-normal}\" != \"normal\" ] && wlr-randr --output \"$LOA_DRM_OUTPUT\" --transform \"$LOA_SCREEN_TRANSFORM\" 2>/dev/null || true; startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
                 rc=$?
             fi
         fi
