@@ -409,7 +409,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            deniald|denial-session|Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -TERM "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -419,7 +419,7 @@ cleanup() {
         [ -r "$p/comm" ] || continue
         pname=$(cat "$p/comm" 2>/dev/null)
         case "$pname" in
-            Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
+            deniald|denial-session|Hyprland|waybar|kitty|kwin_wayland|startplasmamobile|plasmashell|phosh|phoc|weston|Xorg|squeekboard|maliit-keyboard|seatd|systemd-udevd|udevd|wpa_supplicant|dhcpcd)
                 kill -KILL "${p##*/}" 2>/dev/null || true
                 ;;
         esac
@@ -556,6 +556,7 @@ LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
 LOA_DRM_OUTPUT='$DRM_OUTPUT'
 LOA_SCREEN_TRANSFORM='$SCREEN_TRANSFORM'
 LOA_DESKTOP='$LOA_DESKTOP'
+DENIAL_SHELL_PROFILE='${DENIAL_SHELL_PROFILE:-desktop}'
 LOA_TOUCH_DEVICE='$TOUCH_DEVICE_NAME'
 ENVEOF
 
@@ -1093,7 +1094,22 @@ LABRCEOF
     return "$rc"
 }
 
+launch_denial() {
+    export SHELL=/bin/bash
+    export XDG_CURRENT_DESKTOP=Denial
+    export XDG_SESSION_TYPE=wayland
+    export XDG_SESSION_DESKTOP=denial
+    export DENIAL_SHELL_PROFILE="${DENIAL_SHELL_PROFILE:-desktop}"
+    if [ -f /usr/local/lib/libudev.so.1 ]; then
+        export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
+    echo "[LOA] Launching Denial WM (profile=$DENIAL_SHELL_PROFILE) directly on DRM/KMS via seatd..."
+    dbus-run-session -- denial-session --device /dev/dri/card0 --no-polkit-agent
+    return $?
+}
+
 launch_hyprland() {
+    export SHELL=/bin/bash
     export XDG_CURRENT_DESKTOP=Hyprland
     export XDG_SESSION_TYPE=wayland
     export XDG_SESSION_DESKTOP=Hyprland
@@ -1121,7 +1137,10 @@ if [ "$RESOLVED_DESKTOP" = 'auto' ]; then
     fi
 fi
 
-if [ "$RESOLVED_DESKTOP" = 'hyprland' ]; then
+if [ "$RESOLVED_DESKTOP" = 'denial' ]; then
+    launch_denial
+    RC=$?
+elif [ "$RESOLVED_DESKTOP" = 'hyprland' ]; then
     launch_hyprland
     RC=$?
 elif [ "$RESOLVED_DESKTOP" = 'plasma-mobile' ]; then
