@@ -912,6 +912,14 @@ launch_plasma_mobile() {
 @include common-session
 PAMEOF
 
+    # Disable ksplashqml (can stall waiting for systemd-user D-Bus signal in chroot)
+    mkdir -p /root/.config
+    cat > /root/.config/ksplashrc << 'KSPLEOF'
+[KSplash]
+Engine=none
+Theme=None
+KSPLEOF
+
     # Configure Breeze icon theme and Maliit virtual keyboard for KWin Wayland
     if ! grep -q '^Theme=' /root/.config/kdeglobals 2>/dev/null; then
         cat >> /root/.config/kdeglobals << 'ICONEOF'
