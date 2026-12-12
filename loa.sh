@@ -1048,7 +1048,7 @@ WCFGEOF
             wait "$WPID" 2>/dev/null || true
             if command -v phoc >/dev/null 2>&1; then
                 echo "[LOA] Weston DRM unavailable; hosting KDE Plasma Mobile inside phoc (wlroots DRM)..."
-                dbus-run-session -- phoc -S $PHOC_CFG_FLAG -E "/bin/sh -c 'startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
+                dbus-run-session -- phoc $PHOC_CFG_FLAG -E "/bin/sh -c 'startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
                 rc=$?
             fi
         fi
