@@ -1049,9 +1049,10 @@ WCFGEOF
             if command -v labwc >/dev/null 2>&1; then
                 echo "[LOA] Weston DRM unavailable; hosting KDE Plasma Mobile inside labwc (wlroots DRM)..."
                 mkdir -p /root/.config/labwc
-                cat > /root/.config/labwc/rc.xml << 'LABRCEOF'
+                cat > /root/.config/labwc/rc.xml << LABRCEOF
 <?xml version="1.0"?>
 <labwc_config>
+  <touch mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}"/>
   <windowRules>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none"/>
