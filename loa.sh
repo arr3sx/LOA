@@ -548,6 +548,7 @@ LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
 LOA_DRM_OUTPUT='$DRM_OUTPUT'
 LOA_SCREEN_TRANSFORM='$SCREEN_TRANSFORM'
 LOA_DESKTOP='$LOA_DESKTOP'
+LOA_TOUCH_DEVICE='$TOUCH_DEVICE_NAME'
 ENVEOF
 
 cat > "$DEBIAN_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
@@ -1052,7 +1053,7 @@ WCFGEOF
                 cat > /root/.config/labwc/rc.xml << LABRCEOF
 <?xml version="1.0"?>
 <labwc_config>
-  <touch mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}" mouseEmulation="yes"/>
+  <touch deviceName="${LOA_TOUCH_DEVICE:-}" mapToOutput="${LOA_DRM_OUTPUT:-DSI-1}" mouseEmulation="yes"/>
   <windowRules>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none"/>
