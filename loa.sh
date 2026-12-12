@@ -1073,7 +1073,6 @@ LABRCEOF
 }
 
 launch_hyprland() {
-    ensure_backlight_on
     export XDG_CURRENT_DESKTOP=Hyprland
     export XDG_SESSION_TYPE=wayland
     export XDG_SESSION_DESKTOP=Hyprland
@@ -1083,7 +1082,7 @@ launch_hyprland() {
         export WLR_RENDERER_ALLOW_SOFTWARE=1
     fi
     echo "[LOA] Launching Hyprland directly on DRM/KMS via seatd..."
-    dbus-run-session -- Hyprland
+    dbus-run-session -- Hyprland --i-am-really-stupid
     return $?
 }
 

@@ -14,11 +14,15 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # Ensure Android AID_INET (3003) DNS & pacman keyring work cleanly in chroot
+if [ -L /etc/resolv.conf ] && [ ! -e /etc/resolv.conf ]; then
+    rm -f /etc/resolv.conf
+fi
 if [ ! -f /etc/resolv.conf ] || ! grep -q nameserver /etc/resolv.conf 2>/dev/null; then
     printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > /etc/resolv.conf
 fi
 
-# Disable pacman sandbox in Android chroots (Landlock/seccomp may be restricted on older kernels)
+# Disable pacman sandbox and CheckSpace in Android chroots (no /etc/mtab in chroot)
+sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf 2>/dev/null || true
 if grep -q '^#DisableSandbox' /etc/pacman.conf 2>/dev/null; then
     sed -i 's/^#DisableSandbox/DisableSandbox/' /etc/pacman.conf
 elif ! grep -q '^DisableSandbox' /etc/pacman.conf 2>/dev/null; then
