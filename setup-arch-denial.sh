@@ -55,6 +55,8 @@ pacman -S --noconfirm --needed \
     noto-fonts \
     wpa_supplicant \
     networkmanager \
+    python-dbus \
+    python-gobject \
     dhcpcd \
     iproute2 \
     iw \

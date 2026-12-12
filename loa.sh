@@ -632,6 +632,9 @@ if command -v dbus-daemon >/dev/null 2>&1; then
     mkdir -p /run/dbus
     rm -f /run/dbus/pid
     dbus-daemon --system --fork 2>/dev/null || true
+    if [ -x /usr/local/bin/loa-logind-backlight.py ]; then
+        python3 /usr/local/bin/loa-logind-backlight.py >/dev/null 2>&1 &
+    fi
     if command -v NetworkManager >/dev/null 2>&1; then
         mkdir -p /etc/NetworkManager/conf.d
         printf '[main]\nplugins=keyfile\n[keyfile]\nunmanaged-devices=none\n[device]\nwifi.scan-rand-mac-address=no\n' > /etc/NetworkManager/conf.d/99-loa-managed.conf
