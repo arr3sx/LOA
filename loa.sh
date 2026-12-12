@@ -1048,7 +1048,19 @@ WCFGEOF
             wait "$WPID" 2>/dev/null || true
             if command -v labwc >/dev/null 2>&1; then
                 echo "[LOA] Weston DRM unavailable; hosting KDE Plasma Mobile inside labwc (wlroots DRM)..."
-                dbus-run-session -- labwc -s "/bin/sh -c 'startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
+                mkdir -p /root/.config/labwc
+                cat > /root/.config/labwc/rc.xml << 'LABRCEOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <windowRules>
+    <windowRule identifier="*">
+      <action name="SetDecorations" decorations="none"/>
+      <action name="ToggleFullscreen"/>
+    </windowRule>
+  </windowRules>
+</labwc_config>
+LABRCEOF
+                dbus-run-session -- labwc -s "/bin/sh -c '[ -n \"${LOA_DRM_OUTPUT:-}\" ] && [ \"${LOA_SCREEN_TRANSFORM:-normal}\" != \"normal\" ] && wlr-randr --output \"$LOA_DRM_OUTPUT\" --transform \"$LOA_SCREEN_TRANSFORM\" 2>/dev/null || true; startplasmamobile & SP_PID=\$!; (sleep 5; [ -x /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd ] && /usr/lib/aarch64-linux-gnu/libexec/kactivitymanagerd >/tmp/kamd.log 2>&1 & sleep 1; pgrep -x plasmashell >/dev/null 2>&1 || plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &) & wait \$SP_PID'"
                 rc=$?
             fi
         fi
