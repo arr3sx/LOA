@@ -922,12 +922,42 @@ launch_plasma_mobile() {
             sleep 1
         done
         if [ -S /tmp/runtime/weston-0 ]; then
-            WAYLAND_DISPLAY=weston-0 dbus-run-session -- startplasmamobile
+            WAYLAND_DISPLAY=weston-0 dbus-run-session -- /bin/sh -c '
+                startplasmamobile &
+                SP_PID=$!
+                (
+                    for _w in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                        [ -S /tmp/runtime/wayland-0 ] && break
+                        sleep 1
+                    done
+                    sleep 2
+                    if ! pgrep -x plasmashell >/dev/null 2>&1; then
+                        WAYLAND_DISPLAY=wayland-0 PLASMA_PLATFORM=phone:handset QT_QUICK_CONTROLS_MOBILE=true \
+                            plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &
+                    fi
+                ) &
+                wait "$SP_PID"
+            '
             rc=$?
             if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$KWIN_COMPOSE" != 'Q' ]; then
                 echo "[LOA] KWin OpenGL ES failed (code $rc); retrying with QPainter (KWIN_COMPOSE=Q)..."
                 export KWIN_COMPOSE=Q
-                WAYLAND_DISPLAY=weston-0 dbus-run-session -- startplasmamobile
+                WAYLAND_DISPLAY=weston-0 dbus-run-session -- /bin/sh -c '
+                    startplasmamobile &
+                    SP_PID=$!
+                    (
+                        for _w in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                            [ -S /tmp/runtime/wayland-0 ] && break
+                            sleep 1
+                        done
+                        sleep 2
+                        if ! pgrep -x plasmashell >/dev/null 2>&1; then
+                            WAYLAND_DISPLAY=wayland-0 PLASMA_PLATFORM=phone:handset QT_QUICK_CONTROLS_MOBILE=true \
+                                plasmashell -p org.kde.plasma.mobileshell >/tmp/plasmashell.log 2>&1 &
+                        fi
+                    ) &
+                    wait "$SP_PID"
+                '
                 rc=$?
             fi
         fi
