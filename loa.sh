@@ -33,6 +33,11 @@ case " $(id -G 2>/dev/null) " in
         ;;
 esac
 
+PROBE_ONLY=0
+if [ "$1" = "--probe" ] || [ "$1" = "-p" ]; then
+    PROBE_ONLY=1
+fi
+
 # ----------------------------------------------------------------------------
 # 3. Resolve Debian chroot root path
 # ----------------------------------------------------------------------------
@@ -41,13 +46,15 @@ if [ -z "$DEBIAN_ROOT" ] || [ "$DEBIAN_ROOT" = "auto" ]; then
         DEBIAN_ROOT="/data/local/chroot/debian"
     elif [ -d "/data/local/debian" ]; then
         DEBIAN_ROOT="/data/local/debian"
+    elif [ "$PROBE_ONLY" -eq 1 ]; then
+        DEBIAN_ROOT="not installed"
     else
         echo "ERROR: Debian chroot not found at /data/local/chroot/debian or /data/local/debian." >&2
         exit 1
     fi
 fi
 
-if [ ! -d "$DEBIAN_ROOT/bin" ] && [ ! -d "$DEBIAN_ROOT/usr/bin" ]; then
+if [ "$PROBE_ONLY" -eq 0 ] && [ ! -d "$DEBIAN_ROOT/bin" ] && [ ! -d "$DEBIAN_ROOT/usr/bin" ]; then
     echo "ERROR: Invalid chroot root at $DEBIAN_ROOT" >&2
     exit 1
 fi
@@ -167,31 +174,100 @@ detect_touch_device() {
 detect_gpu_profile() {
     LOA_RENDERER="${LOA_RENDERER:-auto}"
     GPU_VENDOR="unknown"
+    MALI_DDK_VER=""
+    DISPLAY_BACKEND="none"
+
+    if [ -e /dev/dri/card0 ]; then
+        DISPLAY_BACKEND="drm-kms"
+    elif [ -e /dev/fb0 ] || [ -e /dev/graphics/fb0 ]; then
+        DISPLAY_BACKEND="fbdev"
+    fi
 
     if [ -e /dev/kgsl-3d0 ]; then
         GPU_VENDOR="adreno"
-    elif [ -e /dev/dri/renderD128 ]; then
-        GPU_VENDOR="drm-render"
     elif [ -e /dev/mali0 ]; then
         GPU_VENDOR="mali"
+        if [ -r /vendor/lib64/egl/libGLES_mali.so ] && command -v strings >/dev/null 2>&1; then
+            MALI_DDK_VER=$(strings /vendor/lib64/egl/libGLES_mali.so 2>/dev/null | grep -oE 'r[0-9]+p[0-9]+-[0-9a-zA-Z]+' | head -n 1)
+        fi
+    elif [ -e /dev/dri/renderD128 ]; then
+        GPU_VENDOR="drm-render"
+    fi
+
+    VIRGL_SERVER_BIN=""
+    for vbin in \
+        /data/local/tmp/virgl_test_server_android \
+        /data/local/bin/virgl_test_server_android \
+        /data/data/com.termux/files/usr/bin/virgl_test_server_android; do
+        if [ -x "$vbin" ]; then
+            VIRGL_SERVER_BIN="$vbin"
+            break
+        fi
+    done
+
+    HAS_LIBMALI=0
+    if [ -n "$DEBIAN_ROOT" ] && [ -f "$DEBIAN_ROOT/usr/local/lib/loa-mali/libmali.so" ]; then
+        HAS_LIBMALI=1
     fi
 
     if [ "$LOA_RENDERER" != "auto" ]; then
         RESOLVED_RENDERER="$LOA_RENDERER"
-        return
+    else
+        case "$GPU_VENDOR" in
+            adreno)
+                # Priority 1: Official Mesa Turnip KGSL + Zink (chroot validates KGSL ICD)
+                RESOLVED_RENDERER="vulkan"
+                ;;
+            drm-render)
+                # Priority 1: Official mainline Mesa GBM/GLES2 (Panfrost/Panthor/Freedreno/Lima)
+                RESOLVED_RENDERER="gles2"
+                ;;
+            mali)
+                if [ "$HAS_LIBMALI" -eq 1 ]; then
+                    # Priority 2: Official ARM libmali (GBM/Wayland) matching kernel mali_kbase
+                    RESOLVED_RENDERER="libmali"
+                elif [ -n "$VIRGL_SERVER_BIN" ]; then
+                    # Priority 3: Android Bionic virgl_test_server_android -> Mesa virpipe
+                    RESOLVED_RENDERER="virpipe"
+                else
+                    # Priority 4: Software fallback
+                    RESOLVED_RENDERER="pixman"
+                fi
+                ;;
+            *)
+                if [ -n "$VIRGL_SERVER_BIN" ]; then
+                    RESOLVED_RENDERER="virpipe"
+                else
+                    RESOLVED_RENDERER="pixman"
+                fi
+                ;;
+        esac
     fi
 
-    case "$GPU_VENDOR" in
-        adreno)
-            # Prefer Vulkan (Turnip + Zink) when freedreno ICD is present; chroot validates ICD
-            RESOLVED_RENDERER="vulkan"
+    case "$DISPLAY_BACKEND:$GPU_VENDOR:$RESOLVED_RENDERER" in
+        drm-kms:adreno:vulkan|drm-kms:adreno:gles2)
+            SELECTED_METHOD="DRM/KMS + Official Mesa Turnip KGSL + Zink (hardware accelerated)"
             ;;
-        drm-render)
-            RESOLVED_RENDERER="gles2"
+        drm-kms:drm-render:gles2)
+            SELECTED_METHOD="DRM/KMS + Official Mainline Mesa GBM/GLES2 (hardware accelerated)"
             ;;
-        mali|*)
-            # Stock Android Mali kernel drivers do not expose mainline DRM render nodes
-            RESOLVED_RENDERER="pixman"
+        drm-kms:mali:libmali)
+            SELECTED_METHOD="DRM/KMS + Official ARM libmali GBM/Wayland (Mali ${MALI_DDK_VER:-mali_kbase})"
+            ;;
+        drm-kms:*:virpipe)
+            SELECTED_METHOD="DRM/KMS + virgl_test_server_android -> Mesa virpipe (Mali ${MALI_DDK_VER:-GPU} accelerated)"
+            ;;
+        drm-kms:mali:*)
+            SELECTED_METHOD="DRM/KMS + pixman CPU rendering (Mali ${MALI_DDK_VER:-mali_kbase}; install virgl_test_server_android for virpipe)"
+            ;;
+        drm-kms:*)
+            SELECTED_METHOD="DRM/KMS + $RESOLVED_RENDERER"
+            ;;
+        fbdev:*)
+            SELECTED_METHOD="Framebuffer (fbdev) nested Weston/Xorg (no DRM/KMS detected)"
+            ;;
+        *)
+            SELECTED_METHOD="Unsupported display backend (neither /dev/dri/card0 nor /dev/fb0 found)"
             ;;
     esac
 }
@@ -239,10 +315,16 @@ setup_wifi_handoff() {
 }
 
 echo "[LOA] Debian root     : $DEBIAN_ROOT"
+echo "[LOA] Display backend : $DISPLAY_BACKEND"
 echo "[LOA] Composer service: $COMPOSER_SERVICE"
 echo "[LOA] DRM output      : ${DRM_OUTPUT:-auto/unspecified} (transform: $SCREEN_TRANSFORM)"
 echo "[LOA] Touch device    : ${TOUCH_DEVICE_NAME:-auto/none}"
 echo "[LOA] GPU profile     : $GPU_VENDOR -> renderer=$RESOLVED_RENDERER"
+echo "[LOA] Selected method : $SELECTED_METHOD"
+
+if [ "$PROBE_ONLY" -eq 1 ]; then
+    exit 0
+fi
 
 # ----------------------------------------------------------------------------
 # 5. Mount required filesystems into the chroot
@@ -328,6 +410,11 @@ cleanup() {
         esac
     done
 
+    if [ -n "${VIRGL_PID:-}" ]; then
+        kill "$VIRGL_PID" 2>/dev/null || true
+    fi
+    rm -f "$DEBIAN_ROOT/tmp/.virgl_test" 2>/dev/null || true
+
     if [ "$ADDED_MAIN_RULE" -eq 1 ]; then
         ip rule del pref 9000 2>/dev/null || true
     fi
@@ -385,6 +472,16 @@ sleep 2
 if [ "$COMPOSER_SERVICE" != "none" ]; then
     stop "$COMPOSER_SERVICE"
     sleep 2
+fi
+
+VIRGL_PID=""
+if [ "$RESOLVED_RENDERER" = "virpipe" ] && [ -n "$VIRGL_SERVER_BIN" ]; then
+    rm -f "$DEBIAN_ROOT/tmp/.virgl_test" 2>/dev/null || true
+    echo "[LOA] Starting Android Bionic GPU server ($VIRGL_SERVER_BIN) for Mesa virpipe..."
+    "$VIRGL_SERVER_BIN" --use-egl-surfaceless --socket-path "$DEBIAN_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+    VIRGL_PID=$!
+    sleep 1
+    chmod 666 "$DEBIAN_ROOT/tmp/.virgl_test" 2>/dev/null || true
 fi
 
 ensure_backlight
@@ -504,6 +601,13 @@ if [ "$REQUESTED_RENDERER" = 'vulkan' ] && [ "$GPU_VENDOR" = 'adreno' ]; then
         export WLR_RENDERER=pixman
         export LIBGL_ALWAYS_SOFTWARE=1
     fi
+elif [ "$REQUESTED_RENDERER" = 'libmali' ] && [ -f /usr/local/lib/loa-mali/libmali.so ]; then
+    export LD_LIBRARY_PATH="/usr/local/lib/loa-mali${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export WLR_RENDERER=gles2
+elif [ "$REQUESTED_RENDERER" = 'virpipe' ] && [ -S /tmp/.virgl_test ]; then
+    export GALLIUM_DRIVER=virpipe
+    export VTEST_SOCKET_NAME=/tmp/.virgl_test
+    export WLR_RENDERER=pixman
 elif [ "$REQUESTED_RENDERER" = 'gles2' ]; then
     export WLR_RENDERER=gles2
 elif [ "$REQUESTED_RENDERER" = 'vulkan' ]; then
@@ -550,10 +654,21 @@ export LOA_PHOSH_BIN="$PHOSH_BIN"
 
 launch_phosh() {
     dbus-run-session -- /bin/sh -c '
+        rm -f /tmp/loa-phoc-stuck 2>/dev/null || true
         phoc -S $LOA_PHOC_CFG_FLAG -E "$LOA_PHOSH_BIN -U" &
         PHOC_PID=$!
         (
-            sleep 3
+            sleep 4
+            # Watchdog: if wlroots/phoc is stuck in a swapchain/PRIME loop (e.g. sprd-drm), fall back to Weston
+            if command -v wlr-randr >/dev/null 2>&1; then
+                export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+                if ! timeout 3 wlr-randr >/dev/null 2>&1; then
+                    echo "[LOA] phoc Wayland output unresponsive (DRM dumb/PRIME unsupported); switching to Weston DRM fallback..."
+                    touch /tmp/loa-phoc-stuck
+                    kill -TERM "$PHOC_PID" 2>/dev/null || true
+                    exit 0
+                fi
+            fi
             if command -v gsettings >/dev/null 2>&1; then
                 gsettings set org.gnome.desktop.session idle-delay 0 2>/dev/null || true
                 gsettings set org.gnome.desktop.screensaver lock-enabled false 2>/dev/null || true
@@ -565,32 +680,117 @@ launch_phosh() {
                 fi
             fi
 
+            # Expose backlight control to Linux and ensure display is not stuck dim (e.g. 1/365)
+            for bl in /sys/class/backlight/*; do
+                [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
+                chmod 666 "$bl/brightness" 2>/dev/null || true
+                cur=$(cat "$bl/brightness" 2>/dev/null)
+                max=$(cat "$bl/max_brightness" 2>/dev/null)
+                if [ "${max:-0}" -gt 0 ] 2>/dev/null && [ "${cur:-0}" -lt "$((max / 5))" ] 2>/dev/null; then
+                    echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
+                fi
+            done
+
             # Apply configured transform once after startup so saved dconf state cannot flip it
             if [ -n "${LOA_DRM_OUTPUT:-}" ] && [ "${LOA_SCREEN_TRANSFORM:-normal}" != "normal" ] && command -v wlr-randr >/dev/null 2>&1; then
                 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
                 wlr-randr --output "$LOA_DRM_OUTPUT" --transform "$LOA_SCREEN_TRANSFORM" 2>/dev/null || true
             fi
+
+            # Power-key wake listener: wakes panel on KEY_POWER when display is off (no logind needed)
+            if [ -n "${LOA_DRM_OUTPUT:-}" ] && command -v evtest >/dev/null 2>&1 && command -v wlr-randr >/dev/null 2>&1; then
+                export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+                pwr_devs=$(awk "
+                    /^N: Name=/ { match_pwr = (\$0 ~ /qpnp_pon|pm8941_pwrkey|gpio-keys|gpio_keys|pwrkey|power/) }
+                    /^H: Handlers=/ && match_pwr {
+                        for (i=1; i<=NF; i++) if (\$i ~ /^event[0-9]+$/) print \"/dev/input/\" \$i
+                        match_pwr = 0
+                    }
+                " /proc/bus/input/devices 2>/dev/null)
+                for pdev in $pwr_devs; do
+                    [ -r "$pdev" ] || continue
+                    (
+                        evtest "$pdev" 2>/dev/null | while IFS= read -r evline; do
+                            case "$evline" in
+                                *"(KEY_POWER), value 1"*)
+                                    sleep 0.4
+                                    en_state=$(wlr-randr 2>/dev/null | awk -v out="$LOA_DRM_OUTPUT" "
+                                        \$1 == out { in_out = 1; next }
+                                        in_out && /^[^ ]/ { in_out = 0 }
+                                        in_out && /Enabled:/ { print \$2; exit }
+                                    ")
+                                    if [ "$en_state" = "no" ]; then
+                                        wlr-randr --output "$LOA_DRM_OUTPUT" --on --transform "${LOA_SCREEN_TRANSFORM:-normal}" 2>/dev/null || true
+                                        for bl in /sys/class/backlight/*; do
+                                            [ -r "$bl/brightness" ] && [ -r "$bl/max_brightness" ] || continue
+                                            cur=$(cat "$bl/brightness" 2>/dev/null)
+                                            max=$(cat "$bl/max_brightness" 2>/dev/null)
+                                            if [ "${max:-0}" -gt 0 ] 2>/dev/null && [ "${cur:-0}" -lt "$((max / 5))" ] 2>/dev/null; then
+                                                echo "$((max / 2))" > "$bl/brightness" 2>/dev/null || true
+                                            fi
+                                        done
+                                    fi
+                                    ;;
+                            esac
+                        done
+                    ) &
+                done
+            fi
+
+            # Correct inverted landscape when Phosh top-bar toggle picks opposite 90/270 (only while enabled)
+            if [ -n "${LOA_DRM_OUTPUT:-}" ] && command -v wlr-randr >/dev/null 2>&1; then
+                export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+                wrong_tr=""
+                [ "${LOA_SCREEN_TRANSFORM:-normal}" = "90" ] && wrong_tr="270"
+                [ "${LOA_SCREEN_TRANSFORM:-normal}" = "270" ] && wrong_tr="90"
+                if [ -n "$wrong_tr" ]; then
+                    while kill -0 "$PHOC_PID" 2>/dev/null; do
+                        out_info=$(wlr-randr 2>/dev/null | awk -v out="$LOA_DRM_OUTPUT" "
+                            \$1 == out { in_out = 1; next }
+                            in_out && /^[^ ]/ { in_out = 0 }
+                            in_out && /Enabled:/ { print \"en=\" \$2 }
+                            in_out && /Transform:/ { print \"tr=\" \$2 }
+                        ")
+                        case "$out_info" in
+                            *en=yes*tr=${wrong_tr}*|*tr=${wrong_tr}*en=yes*)
+                                wlr-randr --output "$LOA_DRM_OUTPUT" --transform "$LOA_SCREEN_TRANSFORM" 2>/dev/null || true
+                                ;;
+                        esac
+                        sleep 1
+                    done
+                else
+                    wait
+                fi
+            else
+                wait
+            fi
         ) &
+        GUARD_PID=$!
         wait "$PHOC_PID"
-        return $?
+        rc=$?
+        kill "$GUARD_PID" 2>/dev/null || true
+        pkill -P "$GUARD_PID" 2>/dev/null || true
+        if [ -f /tmp/loa-phoc-stuck ]; then
+            rm -f /tmp/loa-phoc-stuck
+            return 1
+        fi
+        return "$rc"
     '
 }
 
 launch_weston_nested_phosh() {
     backend="$1"
     shift
-    rm -f /tmp/runtime/wayland-* 2>/dev/null || true
+    rm -f /tmp/runtime/wayland-* /tmp/runtime/weston-* 2>/dev/null || true
     echo "[LOA] Starting Weston ($backend) as outer compositor for Phosh..."
-    weston --backend="$backend" --use-pixman --shell=kiosk-shell.so "$@" &
+    weston --backend="$backend" --use-pixman --socket=weston-0 --shell=kiosk-shell.so "$@" &
     WESTON_PID=$!
     outer_display=''
     for _i in 1 2 3 4 5 6 7 8 9 10; do
-        for sock in /tmp/runtime/wayland-*; do
-            if [ -S "$sock" ] && [ "${sock%.lock}" = "$sock" ]; then
-                outer_display="${sock##*/}"
-                break 2
-            fi
-        done
+        if [ -S /tmp/runtime/weston-0 ]; then
+            outer_display='weston-0'
+            break
+        fi
         kill -0 "$WESTON_PID" 2>/dev/null || return 1
         sleep 1
     done
@@ -599,7 +799,7 @@ launch_weston_nested_phosh() {
         return 1
     fi
     WAYLAND_DISPLAY="$outer_display" WLR_BACKENDS=wayland WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 \
-        dbus-run-session -- phoc -S $PHOC_CFG_FLAG -E "$PHOSH_BIN -U"
+        dbus-run-session -- phoc -E "$PHOSH_BIN -U"
     rc=$?
     kill "$WESTON_PID" 2>/dev/null || true
     wait "$WESTON_PID" 2>/dev/null || true
