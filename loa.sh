@@ -946,6 +946,9 @@ KBDEOF
     else
         export KWIN_COMPOSE=O2ES
     fi
+    if [ "$REQUESTED_RENDERER" = 'virpipe' ]; then
+        export QT_QUICK_BACKEND=software
+    fi
 
     echo "[LOA] Starting KDE Plasma Mobile (KWin Wayland DRM, KWIN_COMPOSE=$KWIN_COMPOSE)..."
     dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
