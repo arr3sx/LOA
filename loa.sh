@@ -920,13 +920,24 @@ LOCKCEOF
 Theme=breeze
 ICONEOF
     fi
-    if [ -f /usr/share/applications/com.github.maliit.keyboard.desktop ] && ! grep -q '^InputMethod=' /root/.config/kwinrc 2>/dev/null; then
-        cat >> /root/.config/kwinrc << 'KBDEOF'
+    if command -v maliit-keyboard >/dev/null 2>&1; then
+        if [ ! -f /usr/share/applications/com.github.maliit.keyboard.desktop ]; then
+            cat > /usr/share/applications/com.github.maliit.keyboard.desktop << 'MDEOF'
+[Desktop Entry]
+Type=Application
+Name=Maliit Keyboard
+Exec=/usr/bin/maliit-keyboard
+NoDisplay=true
+MDEOF
+        fi
+        if ! grep -q '^InputMethod=' /root/.config/kwinrc 2>/dev/null; then
+            cat >> /root/.config/kwinrc << 'KBDEOF'
 
 [Wayland]
 InputMethod=/usr/share/applications/com.github.maliit.keyboard.desktop
 VirtualKeyboardEnabled=true
 KBDEOF
+        fi
     fi
     command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 
