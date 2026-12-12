@@ -904,13 +904,13 @@ launch_plasma_mobile() {
     export PLASMA_USE_QT_SCALING=1
     export QT_IM_MODULE=maliit
 
-    # Disable kscreenlocker (PAM kcheckpass cannot authenticate without systemd-logind in chroot)
-    mkdir -p /root/.config
-    cat > /root/.config/kscreenlockerrc << 'LOCKCEOF'
-[Daemon]
-Autolock=false
-LockOnResume=false
-LOCKCEOF
+    # Ensure PAM service file for KDE lockscreen exists (without it, PAM falls back to /etc/pam.d/other -> deny)
+    if [ ! -f /etc/pam.d/kde ]; then
+        cat > /etc/pam.d/kde << 'PAMEOF'
+auth    include common-auth
+account include common-account
+PAMEOF
+    fi
 
     # Configure Breeze icon theme and Maliit virtual keyboard for KWin Wayland
     if ! grep -q '^Theme=' /root/.config/kdeglobals 2>/dev/null; then
