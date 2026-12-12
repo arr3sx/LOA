@@ -900,8 +900,17 @@ launch_plasma_mobile() {
     export QT_QPA_PLATFORM=wayland
     export XDG_SESSION_TYPE=wayland
     export XDG_CURRENT_DESKTOP=KDE
+    export XDG_DATA_DIRS=/usr/local/share:/usr/share
     export PLASMA_USE_QT_SCALING=1
     export QT_IM_MODULE=maliit
+
+    # Disable kscreenlocker (PAM kcheckpass cannot authenticate without systemd-logind in chroot)
+    mkdir -p /root/.config
+    cat > /root/.config/kscreenlockerrc << 'LOCKCEOF'
+[Daemon]
+Autolock=false
+LockOnResume=false
+LOCKCEOF
 
     if [ "$WLR_RENDERER" = 'pixman' ] && [ "$REQUESTED_RENDERER" != 'virpipe' ]; then
         export KWIN_COMPOSE=Q
