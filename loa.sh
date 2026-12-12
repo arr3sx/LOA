@@ -904,13 +904,13 @@ launch_plasma_mobile() {
     export PLASMA_USE_QT_SCALING=1
     export QT_IM_MODULE=maliit
 
-    # Ensure PAM service file for KDE lockscreen exists (without it, PAM falls back to /etc/pam.d/other -> deny)
-    if [ ! -f /etc/pam.d/kde ]; then
-        cat > /etc/pam.d/kde << 'PAMEOF'
-auth    include common-auth
-account include common-account
+    # Override /usr/lib/pam.d/kde (which blocks root via "user != root") using Debian @include syntax
+    cat > /etc/pam.d/kde << 'PAMEOF'
+#%PAM-1.0
+@include common-auth
+@include common-account
+@include common-session
 PAMEOF
-    fi
 
     # Configure Breeze icon theme and Maliit virtual keyboard for KWin Wayland
     if ! grep -q '^Theme=' /root/.config/kdeglobals 2>/dev/null; then
