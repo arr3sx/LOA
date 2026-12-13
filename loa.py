@@ -172,7 +172,11 @@ def probe_device(dev):
         "  echo MALI_DDK=$(strings /vendor/lib64/egl/libGLES_mali.so 2>/dev/null | grep -oE \"r[0-9]+p[0-9]+-[0-9a-zA-Z]+\" | head -n 1); "
         "fi; "
         "for b in /sys/class/backlight/*; do [ -r \"$b/max_brightness\" ] && echo BL=\"${b##*/} (max=$(cat \"$b/max_brightness\"))\" && break; done; "
-        "grep -E \"^N: Name=\" /proc/bus/input/devices 2>/dev/null | grep -iE \"touch|fts|goodix|synaptics|novatek|chipone|himax|focaltech|ilitek\" | head -n 1 | sed \"s/^N: Name=/TOUCH=/\""
+        "grep -E \"^N: Name=\" /proc/bus/input/devices 2>/dev/null | grep -iE \"touch|fts|goodix|synaptics|novatek|chipone|himax|focaltech|ilitek\" | head -n 1 | sed \"s/^N: Name=/TOUCH=/\"; "
+        "if [ -r /proc/asound/cards ] && grep -q '^ *[0-9]' /proc/asound/cards; then echo ALSA=$(awk '/^ *[0-9]/{print $2; exit}' /proc/asound/cards); else echo ALSA=none; fi; "
+        "if ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then echo BT=hci; elif zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_BT_HCIUART=y'; then echo BT=hciuart; else echo BT=hal-only; fi; "
+        "if ls /sys/bus/iio/devices/*/in_accel_x_raw /sys/bus/iio/devices/*/in_anglvel_x_raw >/dev/null 2>&1; then echo IIO=ready; else echo IIO=hal-only; fi; "
+        "if zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_SECURITY_DEFEX=y'; then echo DEFEX=1; else echo DEFEX=0; fi"
     )
 
     ok, raw = adb_root_shell(serial, probe_script, timeout=20)
@@ -229,6 +233,10 @@ def probe_device(dev):
     info["chroots"] = [c for c in chroots_raw.split() if c]
     info["virgl_installed"] = kv.get("HAS_VIRGL") == "1"
     info["libmali_installed"] = kv.get("HAS_LIBMALI") == "1"
+    info["alsa"] = kv.get("ALSA", "none")
+    info["bt"] = kv.get("BT", "hal-only")
+    info["iio"] = kv.get("IIO", "hal-only")
+    info["defex"] = kv.get("DEFEX") == "1"
     return info
 
 
@@ -314,6 +322,18 @@ def print_report(info):
         print(f" Backlight       : {info['backlight']}")
         chroots_str = ", ".join(info["chroots"]) if info["chroots"] else "None"
         print(f" Chroots         : {chroots_str} (/data/local/chroot/)")
+        alsa_str = f"ALSA card {info.get('alsa', 'none')} (mixer routing may be device-specific)" if info.get("alsa", "none") != "none" else "No ALSA card detected"
+        bt_map = {
+            "hci": "Kernel HCI ready (BlueZ supported)",
+            "hciuart": "Kernel HCI UART enabled (experimental hciattach/BlueZ; USB BT supported)",
+            "hal-only": "Android HAL only (no kernel HCI; USB BT adapter required)",
+        }
+        iio_str = "Kernel IIO accel/gyro ready (iio-sensor-proxy)" if info.get("iio") == "ready" else "Android HAL only (no kernel IIO accel/gyro)"
+        sudo_str = "Samsung DEFEX active (automatic PAM sudo broker fallback)" if info.get("defex") else "Native setuid supported"
+        print(f" Audio           : {alsa_str}")
+        print(f" Bluetooth       : {bt_map.get(info.get('bt', 'hal-only'), 'Unknown')}")
+        print(f" Gyro / Sensors  : {iio_str}")
+        print(f" Sudo / setuid   : {sudo_str}")
     print("-" * 74)
     print(f" LOA Status      : {rec['status']}")
     print(f" Target Distro   : {rec['distro']}")
