@@ -215,6 +215,8 @@ elif [ "$REQUESTED_RENDERER" = 'vulkan' ]; then
 else
     export WLR_RENDERER=pixman
     export LIBGL_ALWAYS_SOFTWARE=1
+    export GBM_ALWAYS_SOFTWARE=1
+    export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
 fi
 
 export SEATD_VTBOUND=0
