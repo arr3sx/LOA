@@ -139,6 +139,7 @@ class AudioRoutingTests(unittest.TestCase):
             self.assertEqual(ctls['SEC_TDM_RX_0 Format'], 'S32_LE')
             self.assertEqual(ctls['SEC_TDM_RX_0 Audio Mixer MultiMedia1'], '1')
             self.assertEqual(ctls['FSM_Volume'], '255')
+            self.assertEqual(audio.infer_speaker_channels(list(ctls.items())), 4)
             applied = dict(audio.apply_speaker_controls(
                 0,
                 list(ctls.items()),

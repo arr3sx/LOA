@@ -190,9 +190,9 @@ loa_stop_android_stack() {
         fi
         echo "[LOA] Starting Android Bionic GPU server ($VIRGL_SERVER_BIN) for Mesa virpipe..."
         if [ -n "$VIRGL_LIB_DIR" ]; then
-            LD_LIBRARY_PATH="$VIRGL_LIB_DIR" "$VIRGL_SERVER_BIN" --use-gles --use-egl-surfaceless --socket-path "$CHROOT_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+            LD_LIBRARY_PATH="$VIRGL_LIB_DIR" "$VIRGL_SERVER_BIN" --multi-clients --use-gles --use-egl-surfaceless --socket-path "$CHROOT_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
         else
-            "$VIRGL_SERVER_BIN" --use-gles --use-egl-surfaceless --socket-path "$CHROOT_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
+            "$VIRGL_SERVER_BIN" --multi-clients --use-gles --use-egl-surfaceless --socket-path "$CHROOT_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
         fi
         VIRGL_PID=$!
         sleep 1

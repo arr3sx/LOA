@@ -201,6 +201,27 @@ ICDEOF
     rm -rf /tmp/loa-mesa
 fi
 
+# Android kernels typically disable SYSV IPC (CONFIG_SYSVIPC=n), breaking stock fakeroot
+# during makepkg/AUR builds (paru/yay). Build fakeroot-tcp into /usr/local if needed.
+if command -v fakeroot >/dev/null 2>&1 && ! /usr/local/bin/fakeroot true >/dev/null 2>&1; then
+    if ! fakeroot true >/dev/null 2>&1; then
+        echo "[LOA] Stock fakeroot failed (no SYSV IPC); building fakeroot-tcp into /usr/local..."
+        pacman -S --needed --noconfirm base-devel autoconf automake libtool >/dev/null 2>&1 || true
+        rm -rf /tmp/loa-fakeroot-tcp && mkdir -p /tmp/loa-fakeroot-tcp
+        if curl -fsSL "https://salsa.debian.org/clint/fakeroot/-/archive/upstream/1.37.2/fakeroot-upstream-1.37.2.tar.gz" -o /tmp/loa-fakeroot-tcp/fakeroot.tar.gz; then
+            (
+                cd /tmp/loa-fakeroot-tcp
+                tar xf fakeroot.tar.gz --strip-components=1
+                TMPDIR=/tmp ./bootstrap >/dev/null 2>&1 || true
+                TMPDIR=/tmp ./configure --prefix=/usr/local --libdir=/usr/local/lib/libfakeroot --with-ipc=tcp --disable-static >/dev/null
+                make -j"$(nproc 2>/dev/null || echo 2)" >/dev/null
+                make install-exec >/dev/null
+            ) || echo "[LOA] Warning: fakeroot-tcp build failed; AUR makepkg may require manual fakeroot-tcp setup." >&2
+        fi
+        rm -rf /tmp/loa-fakeroot-tcp
+    fi
+fi
+
 echo ""
 echo "============================================================================"
 command -v denial-session >/dev/null

@@ -261,27 +261,49 @@ def apply_speaker_controls(card, controls, available_controls, dry_run=False):
     return applied
 
 
-def write_pipewire_sink_conf(conf_path, pcm_device, card_label="Device Speaker"):
+def infer_speaker_channels(controls):
+    """Return 4 when a Qualcomm TDM/DMA backend explicitly configures 4 speaker channels."""
+    for name, value in controls:
+        if name.endswith(" Channels") and str(value).strip().lower() in ("four", "4"):
+            return 4
+    return 2
+
+
+def write_pipewire_sink_conf(conf_path, pcm_device, card_label="Device Speaker", channels=2):
     safe_label = card_label.replace('"', "").strip() or "Device Speaker"
+    if channels == 4:
+        pos_str = "[ FL FR RL RR ]"
+        upmix_lines = (
+            '            channelmix.upmix       = true\n'
+            '            channelmix.upmix-method = "simple"\n'
+        )
+    else:
+        channels = 2
+        pos_str = "[ FL FR ]"
+        upmix_lines = ""
     content = f"""# Generated automatically by LOA (loa-audio.py)
 context.objects = [
     {{
         factory = adapter
         args = {{
-            factory.name           = api.alsa.pcm.sink
-            node.name              = "loa_speaker_sink"
-            node.description       = "{safe_label}"
-            media.class            = "Audio/Sink"
-            api.alsa.path          = "{pcm_device}"
-            api.alsa.period-size   = 1024
-            api.alsa.headroom      = 1024
-            audio.format           = "S16LE"
-            audio.rate             = 48000
-            audio.channels         = 2
-            audio.position         = [ FL FR ]
-            priority.driver        = 2000
-            priority.session       = 2000
-            node.pause-on-idle     = false
+            factory.name                    = api.alsa.pcm.sink
+            node.name                       = "loa_speaker_sink"
+            node.description                = "{safe_label}"
+            media.class                     = "Audio/Sink"
+            api.alsa.path                   = "{pcm_device}"
+            api.alsa.disable-mmap           = true
+            api.alsa.disable-batch          = true
+            api.alsa.period-size            = 2048
+            api.alsa.period-num             = 4
+            api.alsa.headroom               = 2048
+            audio.format                    = "S16LE"
+            audio.rate                      = 48000
+            audio.channels                  = {channels}
+            audio.position                  = {pos_str}
+{upmix_lines}            priority.driver                 = 2000
+            priority.session                = 2000
+            node.pause-on-idle              = false
+            session.suspend-timeout-seconds = 0
         }}
     }}
 ]
@@ -346,12 +368,18 @@ def main():
         controls = extract_unisoc_speaker_controls(xml_path)
 
     applied = apply_speaker_controls(card_idx, controls, available, dry_run=args.dry_run)
+    channels = infer_speaker_channels(controls)
     if not args.dry_run:
-        write_pipewire_sink_conf(args.pipewire_conf, pcm_device, f"Device Speaker ({card_id})")
+        write_pipewire_sink_conf(
+            args.pipewire_conf,
+            pcm_device,
+            f"Device Speaker ({card_id})",
+            channels=channels,
+        )
 
     xml_label = xml_path.name if xml_path is not None else "none"
     print(
-        f"[LOA-Audio] Card {card_idx} ({card_id}): pcm={pcm_device}, "
+        f"[LOA-Audio] Card {card_idx} ({card_id}): pcm={pcm_device}, ch={channels}, "
         f"profile={kind or 'generic'} ({xml_label}), applied={len(applied)} mixer controls."
     )
     return 0

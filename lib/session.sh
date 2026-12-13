@@ -409,10 +409,13 @@ RC=$?
 
 if [ "$RC" -ne 0 ] && [ "$RC" -ne 130 ] && [ "$RC" -ne 143 ] && [ "$RESOLVED_DESKTOP" = 'denial' ] && [ "${LIBGL_ALWAYS_SOFTWARE:-0}" != '1' ]; then
     echo "[LOA] Hardware-accelerated Denial WM failed (code $RC); retrying with --software-rendering..."
-    unset GALLIUM_DRIVER
+    unset GALLIUM_DRIVER VTEST_SOCKET_NAME
     export LIBGL_ALWAYS_SOFTWARE=1
     export GBM_ALWAYS_SOFTWARE=1
     export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+    if [ -x /usr/local/lib/loa/drm-reset.py ] && [ -e "${LOA_DRM_DEVICE:-/dev/dri/card0}" ]; then
+        python3 /usr/local/lib/loa/drm-reset.py "${LOA_DRM_DEVICE:-/dev/dri/card0}" || true
+    fi
     launch_denial
     RC=$?
 fi
