@@ -73,7 +73,9 @@ pacman -S --noconfirm --needed $DENIAL_PACKAGE \
     pipewire \
     pipewire-pulse \
     wireplumber \
-    alsa-utils
+    alsa-utils \
+    bluez \
+    bluez-utils
 
 # Give D-Bus and networking a stable, installation-specific machine identity.
 [ -s /etc/machine-id ] || rm -f /etc/machine-id

@@ -86,6 +86,11 @@ def main():
         index = read(dev / 'ifindex')
         if index and dev.name != 'lo':
             update(data / f'n{index}', {'SUBSYSTEM': 'net', 'INTERFACE': dev.name})
+    for dev in Path('/sys/class/sound').glob('controlC*'):
+        number = read(dev / 'dev')
+        if number:
+            update(data / f'c{number}', {'SUBSYSTEM': 'sound', 'ID_SEAT': 'seat0',
+                   'DEVNAME': f'/dev/snd/{dev.name}', 'SOUND_INITIALIZED': '1'}, ('seat', 'uaccess'))
 
 
 if __name__ == '__main__':

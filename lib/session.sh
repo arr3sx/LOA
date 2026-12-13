@@ -227,6 +227,12 @@ if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
     fi
 fi
 
+# Start BlueZ daemon when installed so Denial can manage any kernel HCI or USB Bluetooth adapter.
+if command -v bluetoothd >/dev/null 2>&1; then
+    mkdir -p /var/lib/bluetooth
+    bluetoothd >/tmp/loa-bluetoothd.log 2>&1 &
+fi
+
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
 if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
     rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pipewire-0-manager"
