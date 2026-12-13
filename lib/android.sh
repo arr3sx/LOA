@@ -179,6 +179,11 @@ loa_stop_android_stack() {
 
     if [ "$RESOLVED_RENDERER" = "virpipe" ] && [ -n "$VIRGL_SERVER_BIN" ]; then
         rm -f "$CHROOT_ROOT/tmp/.virgl_test" 2>/dev/null || true
+        if [ -f /data/local/tmp/loa-virgl/lib/libEGL.so.1 ] && [ ! -e /data/data/com.termux/files/usr/lib/libEGL.so.1 ]; then
+            mkdir -p /data/data/com.termux/files/usr/lib 2>/dev/null || true
+            ln -sf /data/local/tmp/loa-virgl/lib/libEGL.so.1 /data/data/com.termux/files/usr/lib/libEGL.so.1 2>/dev/null || true
+            ln -sf /data/local/tmp/loa-virgl/lib/libGLESv2.so.2 /data/data/com.termux/files/usr/lib/libGLESv2.so.2 2>/dev/null || true
+        fi
         echo "[LOA] Starting Android Bionic GPU server ($VIRGL_SERVER_BIN) for Mesa virpipe..."
         if [ -n "$VIRGL_LIB_DIR" ]; then
             LD_LIBRARY_PATH="$VIRGL_LIB_DIR" "$VIRGL_SERVER_BIN" --use-gles --use-egl-surfaceless --socket-path "$CHROOT_ROOT/tmp/.virgl_test" >/data/local/tmp/loa-virgl.log 2>&1 &
