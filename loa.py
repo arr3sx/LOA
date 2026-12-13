@@ -12,6 +12,7 @@ Deploys Linux rootfs environments via android_chroot
 """
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -159,7 +160,7 @@ def probe_device(dev):
         "echo HAS_MALI=$([ -e /dev/mali0 ] && echo 1 || echo 0); "
         "echo CHROOTS=$(ls -1 /data/local/chroot 2>/dev/null | xargs); "
         "echo HAS_VIRGL=$([ -x /data/local/tmp/loa-virgl/libexec/virglrenderer/virgl_test_server ] && echo 1 || echo 0); "
-        "echo HAS_LIBMALI=$([ -f /data/local/chroot/debian/usr/local/lib/loa-mali/libmali.so -o -f /data/local/chroot/archlinux/usr/local/lib/loa-mali/libmali.so ] && echo 1 || echo 0); "
+        "echo HAS_LIBMALI=$([ -f /data/local/chroot/archlinux/usr/local/lib/loa-mali/libmali.so ] && echo 1 || echo 0); "
         "for c in /sys/class/drm/card*-*/status; do "
         "  [ -r \"$c\" ] || continue; "
         "  if [ \"$(cat \"$c\" 2>/dev/null)\" = connected ]; then "
@@ -176,7 +177,11 @@ def probe_device(dev):
         "if [ -r /proc/asound/cards ] && grep -q '^ *[0-9]' /proc/asound/cards; then echo ALSA=$(awk '/^ *[0-9]/{print $2; exit}' /proc/asound/cards); else echo ALSA=none; fi; "
         "if ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then echo BT=hci; elif zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_BT_HCIUART=y'; then echo BT=hciuart; else echo BT=hal-only; fi; "
         "if [ -e /sys/class/sprd_sensorhub/sensor_hub/enable ]; then echo IIO=sprd-sensorhub; elif ls /sys/bus/iio/devices/*/in_accel_x_raw /sys/bus/iio/devices/*/in_anglvel_x_raw >/dev/null 2>&1; then echo IIO=ready; else echo IIO=hal-only; fi; "
-        "if zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_SECURITY_DEFEX=y'; then echo DEFEX=1; else echo DEFEX=0; fi"
+        "if zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_SECURITY_DEFEX=y'; then echo DEFEX=1; else echo DEFEX=0; fi; "
+        "DRM_DRV=$(basename \"$(readlink -f /sys/class/drm/card0/device/driver 2>/dev/null)\" 2>/dev/null); echo DRM_DRV=$DRM_DRV; "
+        "echo HAS_ION=$([ -c /dev/ion -o -c /dev/dma_heap/system ] && echo 1 || echo 0); "
+        "AUDIO_XML=none; if [ -f /vendor/etc/audio_route.xml ]; then AUDIO_XML=unisoc; else for f in /vendor/etc/mixer_paths*.xml /odm/etc/mixer_paths*.xml /system/etc/mixer_paths*.xml; do [ -f \"$f\" ] && AUDIO_XML=qualcomm && break; done; fi; echo AUDIO_XML=$AUDIO_XML; "
+        "WIFI_IF=; if [ -d /sys/class/net/wlan0/wireless ]; then WIFI_IF=wlan0; else for w in /sys/class/net/*/wireless; do [ -d \"$w\" ] && WIFI_IF=\"${w%/wireless}\" && WIFI_IF=\"${WIFI_IF##*/}\" && break; done; fi; echo WIFI_IF=$WIFI_IF"
     )
 
     ok, raw = adb_root_shell(serial, probe_script, timeout=20)
@@ -234,6 +239,10 @@ def probe_device(dev):
     info["virgl_installed"] = kv.get("HAS_VIRGL") == "1"
     info["libmali_installed"] = kv.get("HAS_LIBMALI") == "1"
     info["alsa"] = kv.get("ALSA", "none")
+    info["audio_xml"] = kv.get("AUDIO_XML", "none")
+    info["drm_driver"] = kv.get("DRM_DRV", "")
+    info["has_ion"] = kv.get("HAS_ION") == "1"
+    info["wifi_iface"] = kv.get("WIFI_IF", "")
     info["bt"] = kv.get("BT", "hal-only")
     info["iio"] = kv.get("IIO", "hal-only")
     info["defex"] = kv.get("DEFEX") == "1"
@@ -377,6 +386,7 @@ def push_scripts(serial):
         ("helpers/loa-sudo.py", "/data/local/tmp/loa/helpers/loa-sudo.py"),
         ("helpers/loa-steinerd.py", "/data/local/tmp/loa/helpers/loa-steinerd.py"),
         ("helpers/loa-drm-reset.py", "/data/local/tmp/loa/helpers/loa-drm-reset.py"),
+        ("helpers/loa-audio.py", "/data/local/tmp/loa/helpers/loa-audio.py"),
         ("helpers/loa-exec.py", "/data/local/tmp/loa/helpers/loa-exec.py"),
         ("helpers/loa-mounts.py", "/data/local/tmp/loa/helpers/loa-mounts.py"),
         ("helpers/loa-user.py", "/data/local/tmp/loa/helpers/loa-user.py"),
@@ -656,6 +666,8 @@ def main():
     parser.add_argument("--password-stdin", action="store_true", help="Read the Linux user password from stdin instead of an interactive prompt")
     parser.add_argument("--stop", action="store_true", help="Request normal session exit and Android restoration")
     parser.add_argument("--status", action="store_true", help="Show live LOA session, audio, Bluetooth, battery, and sudo status")
+    parser.add_argument("--advisor", action="store_true", help="Analyze hardware features and explain how each subsystem will work under LOA")
+    parser.add_argument("--json", action="store_true", help="Output --advisor report as JSON")
     args = parser.parse_args()
     if args.password_stdin and not (args.install or args.provision or args.set_password):
         parser.error("--password-stdin requires --install, --provision, or --set-password.")
@@ -711,8 +723,21 @@ def main():
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", args.distro):
         parser.error("Invalid distro identifier.")
     failed = False
+    advisor_mod = None
+    if args.advisor:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("loa_advisor", SCRIPT_DIR / "helpers" / "loa-advisor.py")
+        advisor_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(advisor_mod)
     for dev in online:
         info = probe_device(dev)
+        if args.advisor:
+            analysis = advisor_mod.analyze_device(info)
+            if args.json:
+                print(json.dumps({"device": info, "analysis": analysis}, indent=2))
+            else:
+                print(advisor_mod.format_advisor_report(info, analysis))
+            continue
         print_report(info)
         if not info["rooted"]:
             failed = failed or mutating

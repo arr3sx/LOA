@@ -19,13 +19,19 @@ python3 loa.py
 Replace `DEVICE_SERIAL` with your ADB serial. Installation asks you to choose your Linux username (default: `loa`, or pass `--user NAME`) and password; there is **no shared default password**.
 
 ```bash
+# 0. Analyze hardware compatibility and see what works on your device
+python3 loa.py --advisor
+
 # 1. First-time install (Arch Linux ARM64 + Denial WM)
 python3 loa.py --serial DEVICE_SERIAL --install
 
 # 2. Deploy runtime and launch Denial WM (mobile or desktop profile)
 python3 loa.py --serial DEVICE_SERIAL --push --launch --profile mobile
 
-# 3. Stop Linux cleanly and restore Android
+# 3. Inspect live session health (audio, Wi-Fi, battery, sudo)
+python3 loa.py --serial DEVICE_SERIAL --status
+
+# 4. Stop Linux cleanly and restore Android
 python3 loa.py --serial DEVICE_SERIAL --stop
 ```
 
@@ -38,7 +44,7 @@ On Windows, use `python` if `python3` is unavailable. If only one device is conn
 - The desktop runs as the ordinary `loa` user. Root handles mounts and service handover; Linux capabilities are explicitly cleared before starting the user session. Password-authenticated sudo depends on host-kernel support.
 - Power keys, reboot, and power-off are handled by Denial via `org.freedesktop.login1` (`Inhibit`, `CanReboot`/`Reboot`, `CanPowerOff`/`PowerOff`). LOA has no separate power-key listener or backlight toggle.
 - NetworkManager and wpa_supplicant manage Wi-Fi by default. Android network permissions for the dedicated Linux UID are saved, temporarily adjusted through Connectivity APIs, and restored on exit. Set `LOA_WIFI_HANDOFF=0` to retain Android network ownership.
-- PipeWire and WirePlumber start when the kernel exposes ALSA devices. Actual audio support depends on routing and codec support.
+- PipeWire and WirePlumber start with automatic Android mixer XML speaker routing (`helpers/loa-audio.py` parsing Qualcomm `mixer_paths*.xml` or Unisoc `audio_route.xml`) and expose a `Device Speaker` ALSA sink when an ALSA card is present.
 - Hardware is discovered from kernel interfaces. No device serial, model-specific rotation, touchscreen matrix, or Wi-Fi credential is embedded in the runtime.
 - An explicit setup wizard records the user's rotation and derives touch orientation from three corner taps.
 - Hyprland, Plasma Mobile, and Phosh launchers remain available for manual installations.

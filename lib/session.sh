@@ -64,8 +64,14 @@ ENVEOF
     cp "$SCRIPT_DIR/helpers/loa-sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-drm-reset.py" "$CHROOT_ROOT/usr/local/lib/loa/drm-reset.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-audio.py" "$CHROOT_ROOT/usr/local/lib/loa/audio.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-exec.py" "$CHROOT_ROOT/usr/local/lib/loa/exec.py" || return 1
-    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/drm-reset.py"
+    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/drm-reset.py" "$CHROOT_ROOT/usr/local/lib/loa/audio.py"
+    rm -rf "$CHROOT_ROOT/tmp/loa-audio-xml"
+    mkdir -p "$CHROOT_ROOT/tmp/loa-audio-xml"
+    for xml in /vendor/etc/mixer_paths*.xml /vendor/etc/audio_route.xml /odm/etc/mixer_paths*.xml /system/etc/mixer_paths*.xml; do
+        [ -f "$xml" ] && cp "$xml" "$CHROOT_ROOT/tmp/loa-audio-xml/" 2>/dev/null || true
+    done
     mkdir -p "$CHROOT_ROOT/etc/dbus-1/system.d"
     cat > "$CHROOT_ROOT/etc/dbus-1/system.d/loa-steinerd.conf" << 'STEINERDBUS'
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
@@ -125,13 +131,22 @@ udevadm settle --timeout=5 2>/dev/null || sleep 1
 python3 /usr/local/lib/loa/udev.py --touch-name "$TOUCH_NAME" --calibration "$TOUCH_CALIBRATION_MATRIX" || exit 1
 
 # Start system D-Bus, login1 brightness bridge, and NetworkManager
+for bl in /sys/class/backlight/*/brightness; do
+    [ -e "$bl" ] && chmod 0666 "$bl" 2>/dev/null || true
+done
 if command -v dbus-daemon >/dev/null 2>&1; then
     [ -f /usr/share/dbus-1/system.conf ] && sed -i '/<user>/d' /usr/share/dbus-1/system.conf 2>/dev/null || true
     mkdir -p /run/dbus
-    rm -f /run/dbus/pid
+    rm -f /run/dbus/pid /run/dbus/system_bus_socket
     dbus-daemon --system --fork 2>/dev/null || true
+    dbus_wait=0
+    while [ "$dbus_wait" -lt 30 ] && [ ! -S /run/dbus/system_bus_socket ]; do
+        sleep 0.1
+        dbus_wait=$((dbus_wait + 1))
+    done
     if [ -x /usr/local/bin/loa-logind-backlight.py ] && command -v python3 >/dev/null 2>&1; then
-        python3 /usr/local/bin/loa-logind-backlight.py >/dev/null 2>&1 &
+        python3 /usr/local/bin/loa-logind-backlight.py >/tmp/loa-login1.log 2>&1 &
+        sleep 0.3
     fi
     if [ "$LOA_WIFI_HANDOFF" = '1' ] && command -v NetworkManager >/dev/null 2>&1; then
         if [ -x /usr/lib/nm-dispatcher ]; then
@@ -192,7 +207,7 @@ elif [ "$REQUESTED_RENDERER" = 'libmali' ] && [ -f /usr/local/lib/loa-mali/libma
 elif [ "$REQUESTED_RENDERER" = 'virpipe' ] && [ -S /tmp/.virgl_test ]; then
     export GALLIUM_DRIVER=virpipe
     export VTEST_SOCKET_NAME=/tmp/.virgl_test
-    export WLR_RENDERER=pixman
+    export WLR_RENDERER=gles2
 elif [ "$REQUESTED_RENDERER" = 'gles2' ]; then
     export WLR_RENDERER=gles2
 elif [ "$REQUESTED_RENDERER" = 'vulkan' ]; then
@@ -283,6 +298,11 @@ if [ -x /usr/local/lib/loa/steinerd.py ]; then
 fi
 
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
+if [ -d /dev/snd ]; then
+    if [ -x /usr/local/lib/loa/audio.py ] && command -v python3 >/dev/null 2>&1; then
+        python3 /usr/local/lib/loa/audio.py --xml-dir /tmp/loa-audio-xml >/tmp/loa-audio.log 2>&1 || true
+    fi
+fi
 if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
     rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pipewire-0-manager"
     as_user pipewire >/tmp/loa-pipewire.log 2>&1 &
@@ -312,7 +332,7 @@ launch_denial() {
         export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
     fi
     EXTRA_DENIAL_ARGS=""
-    if [ "$REQUESTED_RENDERER" = 'pixman' ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = '1' ]; then
+    if [ "$REQUESTED_RENDERER" != 'virpipe' ] && { [ "$REQUESTED_RENDERER" = 'pixman' ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = '1' ]; }; then
         EXTRA_DENIAL_ARGS="--software-rendering"
     fi
     echo "[LOA] Launching Denial WM (profile=$DENIAL_SHELL_PROFILE) directly on DRM/KMS via seatd..."

@@ -107,5 +107,141 @@ class OrientationTests(unittest.TestCase):
         self.assertEqual(steinerd.accel_to_orientation(0.2, 0.1, 9.8), 'undefined')
 
 
+import tempfile
+
+
+class AudioRoutingTests(unittest.TestCase):
+    def test_qualcomm_mixer_paths_selection_and_extraction(self):
+        audio = helper('audio')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mixer_paths.xml').write_text('<mixer></mixer>', encoding='utf-8')
+            (root / 'mixer_paths_qrdsku1.xml').write_text(
+                '<mixer>'
+                '<ctl name="SEC_TDM_RX_0 Format" value="S32_LE"/>'
+                '<ctl name="SEC_TDM_RX_0 SampleRate" value="KHZ_48"/>'
+                '<ctl name="SEC_TDM_RX_0 Channels" value="Four"/>'
+                '<path name="deep-buffer-playback">'
+                '<ctl name="SEC_TDM_RX_0 Audio Mixer MultiMedia1" value="1"/>'
+                '</path>'
+                '<path name="speaker">'
+                '<ctl name="FSM_Scene" value="0"/>'
+                '<ctl name="FSM_Volume" value="255"/>'
+                '</path>'
+                '</mixer>',
+                encoding='utf-8',
+            )
+            (root / 'sound_trigger_mixer_paths_qrdsku1.xml').write_text('<mixer></mixer>', encoding='utf-8')
+            kind, path = audio.select_mixer_xml(root, 'holiqrdsku1sndc', 'holi-qrdsku1-snd-card')
+            self.assertEqual(kind, 'qualcomm')
+            self.assertEqual(path.name, 'mixer_paths_qrdsku1.xml')
+            ctls = dict(audio.extract_qualcomm_speaker_controls(path))
+            self.assertEqual(ctls['SEC_TDM_RX_0 Format'], 'S32_LE')
+            self.assertEqual(ctls['SEC_TDM_RX_0 Audio Mixer MultiMedia1'], '1')
+            self.assertEqual(ctls['FSM_Volume'], '255')
+            applied = dict(audio.apply_speaker_controls(
+                0,
+                list(ctls.items()),
+                {'SEC_TDM_RX_0 Format', 'SEC_TDM_RX_0 Audio Mixer MultiMedia1', 'FSM_Volume', 'FSM_Module_Switch'},
+                dry_run=True,
+            ))
+            self.assertEqual(applied['FSM_Module_Switch'], 'On')
+
+    def test_unisoc_audio_route_extraction_and_pcm_selection(self):
+        audio = helper('audio')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'audio_route.xml').write_text(
+                '<audio_route>'
+                '<be_switch>'
+                '<smartpa_p device00="0x1,0x2"><on><ctl name="S_NORMAL_AP01_P_HIFI SWITCH" val="1"/></on></smartpa_p>'
+                '</be_switch>'
+                '<vbc_iis_mux>'
+                '<smartpa_p device00="0x1,0x2"><on><ctl name="SYS_IIS1" val="vbc_iism0"/></on></smartpa_p>'
+                '</vbc_iis_mux>'
+                '<devices>'
+                '<speaker device="0x2"><on><ctl name="aw_dev_0_switch" val="1"/></on></speaker>'
+                '</devices>'
+                '</audio_route>',
+                encoding='utf-8',
+            )
+            kind, path = audio.select_mixer_xml(root, 'sprdphonesc2730', 'sprdphone-sc2730')
+            self.assertEqual(kind, 'unisoc')
+            ctls = dict(audio.extract_unisoc_speaker_controls(path))
+            self.assertEqual(ctls['S_NORMAL_AP01_P_HIFI SWITCH'], '1')
+            self.assertEqual(ctls['SYS_IIS1'], 'vbc_iism0')
+            self.assertEqual(ctls['aw_dev_0_switch'], '1')
+            pcms = audio.parse_asound_pcm('00-00: FE_ST_NORMAL_AP01 (*) : : playback 1 : capture 1\n')
+            self.assertEqual(audio.select_playback_pcm(pcms, 0), 'hw:0,0')
+
+
+class AdvisorTests(unittest.TestCase):
+    def test_adreno_tier_a_and_mali_virpipe_tier_b(self):
+        advisor = helper('advisor')
+        adreno = advisor.analyze_device({
+            'serial': 'abc',
+            'model': 'SM_X210',
+            'device': 'gta9pwifi',
+            'rooted': True,
+            'arch': 'aarch64',
+            'soc_platform': 'holi',
+            'hardware': 'qcom',
+            'kernel': '5.4.249',
+            'display_backend': 'DRM/KMS (/dev/dri/card0)',
+            'drm_driver': 'msm_drm',
+            'drm_output': 'DSI-1',
+            'gpu_vendor': 'Qualcomm Adreno (/dev/kgsl-3d0)',
+            'backlight': 'panel0-backlight (max=255)',
+            'touch_device': 'chipone-tddi',
+            'alsa': 'holiqrdsku1sndc',
+            'audio_xml': 'qualcomm',
+            'wifi_iface': 'wlan0',
+            'iio': 'hal-only',
+            'bt': 'hciuart',
+            'defex': True,
+            'chroots': ['archlinux'],
+        })
+        self.assertIn('Tier A', adreno['tier'])
+        self.assertEqual(adreno['recommended_renderer'], 'vulkan')
+
+        mali = advisor.analyze_device({
+            'serial': 'def',
+            'model': 'SM_X200',
+            'device': 'gta8wifi',
+            'rooted': True,
+            'arch': 'aarch64',
+            'soc_platform': 'ums512',
+            'hardware': 'ums512',
+            'kernel': '4.14.199',
+            'display_backend': 'DRM/KMS (/dev/dri/card0)',
+            'drm_driver': 'sprd-drm',
+            'drm_output': 'DSI-1',
+            'gpu_vendor': 'ARM Mali (/dev/mali0)',
+            'mali_ddk': 'r34p0-01eac0',
+            'backlight': 'sprd_backlight (max=255)',
+            'touch_device': 'himax-touchscreen',
+            'alsa': 'sprdphonesc2730',
+            'audio_xml': 'unisoc',
+            'wifi_iface': 'wlan0',
+            'iio': 'sprd-sensorhub',
+            'bt': 'hal-only',
+            'defex': False,
+            'has_ion': True,
+            'virgl_installed': True,
+            'libmali_installed': False,
+            'chroots': ['archlinux'],
+        })
+        self.assertIn('Tier B', mali['tier'])
+        self.assertEqual(mali['recommended_renderer'], 'virpipe')
+        report = advisor.format_advisor_report({'model': 'SM_X200', 'device': 'gta8wifi', 'serial': 'def'}, mali)
+        self.assertIn('LOA DEVICE COMPATIBILITY ADVISOR', report)
+        self.assertIn('Unisoc sprd-sensorhub', report)
+
+    def test_unrooted_device_is_blocked(self):
+        advisor = helper('advisor')
+        res = advisor.analyze_device({'rooted': False})
+        self.assertEqual(res['tier'], 'BLOCKED')
+
+
 if __name__ == '__main__':
     unittest.main()
