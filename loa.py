@@ -349,6 +349,7 @@ def push_scripts(serial):
     files = [
         ("android/loa-network-policy.dex", "/data/local/tmp/loa/loa-network-policy.dex"),
         ("helpers/loa-auth.py", "/data/local/tmp/loa/helpers/loa-auth.py"),
+        ("helpers/loa-sudo.py", "/data/local/tmp/loa/helpers/loa-sudo.py"),
         ("helpers/loa-exec.py", "/data/local/tmp/loa/helpers/loa-exec.py"),
         ("helpers/loa-mounts.py", "/data/local/tmp/loa/helpers/loa-mounts.py"),
         ("helpers/loa-user.py", "/data/local/tmp/loa/helpers/loa-user.py"),

@@ -61,8 +61,9 @@ ENVEOF
     cp "$SCRIPT_DIR/helpers/loa-udev.py" "$CHROOT_ROOT/usr/local/lib/loa/udev.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-display.py" "$CHROOT_ROOT/usr/local/lib/loa/display.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-auth.py" "$CHROOT_ROOT/usr/local/lib/loa/auth.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-exec.py" "$CHROOT_ROOT/usr/local/lib/loa/exec.py" || return 1
-    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py"
+    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py"
 
     cat > "$CHROOT_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
 . /tmp/loa-env.sh
@@ -213,6 +214,17 @@ if [ -f /etc/pam.d/loa-denial ]; then
     done
     [ -S /run/loa/auth.sock ] || exit 1
     export DENIAL_PAM_SERVICE=loa-denial
+fi
+
+# Start PAM-authenticated sudo broker only when host kernel blocks setuid (e.g. Samsung DEFEX).
+if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
+    rm -f /run/loa/sudo.sock
+    if su -s /bin/sh "$LOA_USER" -c '/usr/bin/sudo -n true' 2>&1 | grep -qiE 'Operation not permitted|effective uid is not 0|nosuid'; then
+        ln -sf /usr/local/lib/loa/sudo.py /usr/local/bin/sudo
+        python3 /usr/local/lib/loa/sudo.py --server --user "$LOA_USER" >/tmp/loa-sudo.log 2>&1 &
+    else
+        rm -f /usr/local/bin/sudo
+    fi
 fi
 
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
