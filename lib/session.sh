@@ -63,8 +63,9 @@ ENVEOF
     cp "$SCRIPT_DIR/helpers/loa-auth.py" "$CHROOT_ROOT/usr/local/lib/loa/auth.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-drm-reset.py" "$CHROOT_ROOT/usr/local/lib/loa/drm-reset.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-exec.py" "$CHROOT_ROOT/usr/local/lib/loa/exec.py" || return 1
-    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py"
+    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/drm-reset.py"
     mkdir -p "$CHROOT_ROOT/etc/dbus-1/system.d"
     cat > "$CHROOT_ROOT/etc/dbus-1/system.d/loa-steinerd.conf" << 'STEINERDBUS'
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
@@ -269,6 +270,11 @@ UPOWERD_BIN="$(command -v upowerd 2>/dev/null || true)"
 [ -z "$UPOWERD_BIN" ] && [ -x /usr/lib/upowerd ] && UPOWERD_BIN=/usr/lib/upowerd
 if [ -n "$UPOWERD_BIN" ]; then
     "$UPOWERD_BIN" >/tmp/loa-upowerd.log 2>&1 &
+fi
+
+# Clear Android-leftover DRM plane/CRTC state (e.g. AFBC header size, CTM) before compositor starts.
+if [ -x /usr/local/lib/loa/drm-reset.py ] && [ -e "${LOA_DRM_DEVICE:-/dev/dri/card0}" ]; then
+    python3 /usr/local/lib/loa/drm-reset.py "${LOA_DRM_DEVICE:-/dev/dri/card0}" || true
 fi
 
 # Start LOA sensor bridge (org.steinerd for Denial WM auto-rotation + net.hadess.SensorProxy).

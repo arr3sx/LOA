@@ -376,6 +376,7 @@ def push_scripts(serial):
         ("helpers/loa-auth.py", "/data/local/tmp/loa/helpers/loa-auth.py"),
         ("helpers/loa-sudo.py", "/data/local/tmp/loa/helpers/loa-sudo.py"),
         ("helpers/loa-steinerd.py", "/data/local/tmp/loa/helpers/loa-steinerd.py"),
+        ("helpers/loa-drm-reset.py", "/data/local/tmp/loa/helpers/loa-drm-reset.py"),
         ("helpers/loa-exec.py", "/data/local/tmp/loa/helpers/loa-exec.py"),
         ("helpers/loa-mounts.py", "/data/local/tmp/loa/helpers/loa-mounts.py"),
         ("helpers/loa-user.py", "/data/local/tmp/loa/helpers/loa-user.py"),
