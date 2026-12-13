@@ -705,7 +705,8 @@ def main():
         if args.install or args.set_password or args.password_stdin:
             if args.install or args.user:
                 user_cmd = (
-                    "mkdir -p /data/local/tmp/loa && "
+                    "mkdir -p /data/local/tmp/loa /data/local/chroot/archlinux/usr/local/lib/loa && "
+                    "cp /data/local/tmp/loa/helpers/loa-user.py /data/local/chroot/archlinux/usr/local/lib/loa/user.py && "
                     "sed -i '/^LOA_USER=/d' /data/local/tmp/loa/device.conf 2>/dev/null; "
                     f"printf 'LOA_USER=%s\\n' {shlex.quote(username)} >> /data/local/tmp/loa/device.conf && "
                     f"chroot /data/local/chroot/archlinux /usr/bin/python3 /usr/local/lib/loa/user.py --user {shlex.quote(username)}"
