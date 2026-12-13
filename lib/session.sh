@@ -228,7 +228,9 @@ if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
 fi
 
 # Start BlueZ daemon when installed; attach Qualcomm HCI UART automatically when supported by host kernel.
-if command -v bluetoothd >/dev/null 2>&1; then
+BLUETOOTHD_BIN="$(command -v bluetoothd 2>/dev/null || true)"
+[ -z "$BLUETOOTHD_BIN" ] && [ -x /usr/lib/bluetooth/bluetoothd ] && BLUETOOTHD_BIN=/usr/lib/bluetooth/bluetoothd
+if [ -n "$BLUETOOTHD_BIN" ]; then
     if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1 && command -v btattach >/dev/null 2>&1 && [ -c /dev/ttyHS0 ]; then
         for rf in /sys/class/rfkill/rfkill*; do
             [ -r "$rf/type" ] && [ "$(cat "$rf/type" 2>/dev/null)" = "bluetooth" ] && echo 1 > "$rf/state" 2>/dev/null || true
@@ -241,7 +243,7 @@ if command -v bluetoothd >/dev/null 2>&1; then
         done
     fi
     mkdir -p /var/lib/bluetooth
-    bluetoothd >/tmp/loa-bluetoothd.log 2>&1 &
+    "$BLUETOOTHD_BIN" >/tmp/loa-bluetoothd.log 2>&1 &
 fi
 
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
