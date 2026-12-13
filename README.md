@@ -16,7 +16,7 @@ adb devices -l
 python3 loa.py
 ```
 
-Replace `DEVICE_SERIAL` with your ADB serial. Installation asks you to choose a Linux password; there is **no shared default password**.
+Replace `DEVICE_SERIAL` with your ADB serial. Installation asks you to choose your Linux username (default: `loa`, or pass `--user NAME`) and password; there is **no shared default password**.
 
 ```bash
 # 1. First-time install (Arch Linux ARM64 + Denial WM)

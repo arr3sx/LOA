@@ -597,6 +597,7 @@ def main():
     parser.add_argument("--provision", action="store_true", help="Install/update Denial in an existing Arch rootfs")
     parser.add_argument("--denial-bundle", type=Path, help="Checksummed upstream ARM64 candidate tar bundle (with --install/--provision)")
     parser.add_argument("--configure-display", action="store_true", help="Guide rotation selection and three-point touch calibration")
+    parser.add_argument("--user", help="Linux username to create or update (prompted on interactive --install, default: loa)")
     parser.add_argument("--set-password", action="store_true", help="Set the Linux user's password securely")
     parser.add_argument("--password-stdin", action="store_true", help="Read the Linux user password from stdin instead of an interactive prompt")
     parser.add_argument("--stop", action="store_true", help="Request normal session exit and Android restoration")
@@ -607,6 +608,12 @@ def main():
         parser.error("Run --configure-display separately from other actions.")
     if (args.install or args.provision or args.set_password or args.configure_display) and args.distro != "archlinux":
         parser.error("Automated provisioning and setup currently support Arch Linux only.")
+    username = args.user
+    if args.install and not username and not args.password_stdin and sys.stdin.isatty():
+        username = input("Choose the Linux username [loa]: ").strip() or "loa"
+    username = username or "loa"
+    if username == "root" or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username):
+        parser.error("Invalid Linux username. Use lowercase letters, digits, '_' or '-', and not 'root'.")
     supplied_password = None
     if args.install or args.set_password or args.password_stdin:
         if args.password_stdin:
@@ -614,7 +621,7 @@ def main():
         elif not sys.stdin.isatty():
             parser.error("Password setup needs an interactive terminal or --password-stdin.")
         else:
-            supplied_password = getpass.getpass("Choose the Linux user password: ")
+            supplied_password = getpass.getpass(f"Choose the password for '{username}': ")
             if supplied_password != getpass.getpass("Confirm password: "):
                 parser.error("Passwords do not match.")
         if len(supplied_password) < 8 or any(c in supplied_password for c in "\n\r\x00:"):
@@ -675,8 +682,20 @@ def main():
                 failed = True
                 continue
         if args.install or args.set_password or args.password_stdin:
+            if args.install or args.user:
+                user_cmd = (
+                    "mkdir -p /data/local/tmp/loa && "
+                    "sed -i '/^LOA_USER=/d' /data/local/tmp/loa/device.conf 2>/dev/null; "
+                    f"printf 'LOA_USER=%s\\n' {shlex.quote(username)} >> /data/local/tmp/loa/device.conf && "
+                    f"chroot /data/local/chroot/archlinux /usr/bin/python3 /usr/local/lib/loa/user.py --user {shlex.quote(username)}"
+                )
+                ok, output = adb_root_shell(dev["serial"], user_cmd)
+                if not ok:
+                    print(f"ERROR: Linux user setup failed: {output}", file=sys.stderr)
+                    failed = True
+                    continue
             password = supplied_password
-            ok, output = adb_root_shell(dev["serial"], "chroot /data/local/chroot/archlinux /usr/sbin/chpasswd", input_text=f"loa:{password}\n")
+            ok, output = adb_root_shell(dev["serial"], "chroot /data/local/chroot/archlinux /usr/sbin/chpasswd", input_text=f"{username}:{password}\n")
             password = None
             supplied_password = None
             if not ok:
