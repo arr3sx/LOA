@@ -1,0 +1,33 @@
+name: Validate LOA
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v
+      - run: python -m py_compile loa.py
+      - run: python loa.py --help
+      - run: python loa.py --compat
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Android helper source
+        run: javac --release 8 -d /tmp/loa-java-check android/NetworkPolicy.java
+      - name: Check POSIX shell syntax
+        run: |
+          for script in loa.sh script.sh lib/*.sh installers/*.sh; do
+            sh -n "$script"
+          done
+      - run: git diff --check

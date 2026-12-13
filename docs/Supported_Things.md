@@ -1,37 +1,24 @@
-# Supported Environments
+# Supported environments
 
-| Status | Meaning |
-| :---: | :--- |
-| ✅ | Supported / Verified |
-| ❌ | Not supported |
+## Recommended installation
 
-## Host Privilege Requirement
+The automated path is **Arch Linux ARM64 (`archlinux/current`) + Denial WM**. It requires root access and a usable DRM/KMS device. Kernel version, Android version, or GPU model alone cannot prove compatibility.
 
-- **Root Access:** Required on the target device (`uid 0` shell execution) to manage kernel mounts, suspend/restore the host graphics stack, and acquire DRM/KMS master access. Any standard root implementation that provides `uid 0` shell privileges is compatible; LOA does not depend on or mandate any specific root solution.
+The host CLI uses Python's standard library on Linux, macOS, and Windows, plus an external `adb` executable. Root filesystem deployment is handled by the sibling android_chroot project.
 
-## Host Operating Systems (Android & AOSP-Based)
+## Other environments
 
-LOA distinguishes between proprietary OEM **Android** distributions and **AOSP-based** (Android Open Source Project) builds:
+Debian, Ubuntu, Fedora, and Alpine are listed as potential root filesystem environments by `--compat`; this is not an automated Denial installation guarantee. LOA rejects non-Arch `--install` requests rather than reporting an unprovisioned desktop as installed.
 
-| Operating System | Type | Status |
-| :--- | :--- | :---: |
-| Android AOSP GSI | AOSP-based | ✅ |
-| LineageOS (GSI / Native) | AOSP-based | ✅ |
-| crDroid | AOSP-based | ✅ |
-| OxygenOS 16 | Android (OEM) | ✅ |
-| OneUI 7.0 | Android (OEM) | ✅ |
-| NothingOS 3.2 | Android (OEM) | ✅ |
+The `installers/` directory retains manual Arch/Hyprland and Debian/Phosh or Plasma Mobile provisioning scripts. These are advanced alternatives and do not have the same recorded Denial validation.
 
-## Kernel Display Architecture
+## Graphics
 
-| Kernel Version | Display Architecture |
-| :--- | :--- |
-| `Linux 4.9` | Hybrid DRM/KMS & `fbdev` |
-| `Linux 4.14` | Hybrid DRM/KMS & `fbdev` |
-| `Linux 4.19` | DRM/KMS (Atomic KMS transition) |
-| `Linux 5.4` | Modern DRM/KMS (Atomic Commit) |
-| `Linux 5.10` | Modern DRM/KMS (Atomic Commit) |
-| `Linux 5.15` | Modern DRM/KMS (Atomic Commit) |
-| `Linux 6.1+` | Pure DRM/KMS (GKI Standard) |
+| Hardware path | Expected approach | Validation boundary |
+| --- | --- | --- |
+| Qualcomm KGSL | Turnip KGSL + Zink | Recorded Denial results on Adreno 610/619. |
+| Mainline DRM render node | Matching Mesa driver | Depends on kernel and userspace support. |
+| ARM Mali | Matching libmali, virpipe, or software | Prior Linux rendering results do not establish Denial compatibility. |
+| Framebuffer only | Separate fbdev environment | Not supported by the recommended Denial DRM workflow. |
 
-**Minimum supported Linux kernel version:** `4.9` with DRM/KMS enabled.
+See [recorded device results](Tested_Devices.md) for actual session evidence. Android OEM firmware and AOSP-based builds can behave differently even on the same hardware.

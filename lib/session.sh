@@ -47,50 +47,22 @@ LOA_LOCK_ORIENTATION='$LOA_LOCK_ORIENTATION'
 LOA_DRM_OUTPUT='$DRM_OUTPUT'
 LOA_SCREEN_TRANSFORM='$SCREEN_TRANSFORM'
 LOA_DESKTOP='$LOA_DESKTOP'
+LOA_USER='${LOA_USER:-loa}'
+LOA_DISPLAY_CONFIGURED='${LOA_DISPLAY_CONFIGURED:-0}'
+LOA_DRM_DEVICE='$DRM_DEVICE'
 DENIAL_SHELL_PROFILE='${DENIAL_SHELL_PROFILE:-auto}'
 LOA_TOUCH_DEVICE='$TOUCH_DEVICE_NAME'
 TOUCH_CALIBRATION_MATRIX='${CALIBRATION_MATRIX:-}'
 TOUCH_NAME='$TOUCH_DEVICE_NAME'
 ENVEOF
 
-    # Ensure login1 D-Bus backlight bridge exists for Denial Settings brightness control
-    if [ ! -f "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" ] || ! grep -q "SetLockedHint" "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" 2>/dev/null; then
-        mkdir -p "$CHROOT_ROOT/usr/local/bin"
-        cat > "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" << 'PYEOF'
-#!/usr/bin/env python3
-import dbus, dbus.service, dbus.mainloop.glib
-from gi.repository import GLib
-
-dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-bus = dbus.SystemBus()
-name = dbus.service.BusName("org.freedesktop.login1", bus)
-
-class Manager(dbus.service.Object):
-    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="u", out_signature="o")
-    def GetSessionByPID(self, pid):
-        return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
-
-    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="s", out_signature="o")
-    def GetSession(self, sid):
-        return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
-
-class Session(dbus.service.Object):
-    @dbus.service.method("org.freedesktop.login1.Session", in_signature="ssu", out_signature="")
-    def SetBrightness(self, subsystem, dev_name, brightness):
-        path = f"/sys/class/{subsystem}/{dev_name}/brightness"
-        with open(path, "w") as f:
-            f.write(str(int(brightness)))
-
-    @dbus.service.method("org.freedesktop.login1.Session", in_signature="b", out_signature="")
-    def SetLockedHint(self, locked):
-        pass
-
-Manager(bus, "/org/freedesktop/login1")
-Session(bus, "/org/freedesktop/login1/session/auto")
-GLib.MainLoop().run()
-PYEOF
-        chmod +x "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" 2>/dev/null || true
-    fi
+    mkdir -p "$CHROOT_ROOT/usr/local/lib/loa" "$CHROOT_ROOT/usr/local/bin"
+    cp "$SCRIPT_DIR/helpers/loa-login1.py" "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-udev.py" "$CHROOT_ROOT/usr/local/lib/loa/udev.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-display.py" "$CHROOT_ROOT/usr/local/lib/loa/display.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-auth.py" "$CHROOT_ROOT/usr/local/lib/loa/auth.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-exec.py" "$CHROOT_ROOT/usr/local/lib/loa/exec.py" || return 1
+    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py"
 
     cat > "$CHROOT_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
 . /tmp/loa-env.sh
@@ -100,7 +72,20 @@ export SYSTEMD_IN_CHROOT=0
 export SYSTEMD_IGNORE_CHROOT=1
 eval "$HWDB_CMD"
 mkdir -p /run/udev /tmp/runtime /tmp/.X11-unix
-chmod 700 /tmp/runtime
+as_user() {
+    python3 /usr/local/lib/loa/exec.py --user "$LOA_USER" -- "$@"
+}
+SESSION_UID=$(id -u "$LOA_USER") || exit 1
+SESSION_HOME=$(getent passwd "$LOA_USER" | cut -d: -f6)
+SESSION_RUNTIME="/run/user/$SESSION_UID"
+mkdir -p "$SESSION_RUNTIME"
+chown "$LOA_USER" "$SESSION_RUNTIME"
+chmod 0700 "$SESSION_RUNTIME"
+printf 'HOME=%s\nXDG_RUNTIME_DIR=%s\nUSER=%s\n' "$SESSION_HOME" "$SESSION_RUNTIME" "$LOA_USER" > /tmp/loa-user.env
+if [ "$LOA_DISPLAY_CONFIGURED" = '1' ]; then
+    python3 /usr/local/lib/loa/display.py save "$SESSION_HOME/.config/denial/outputs.conf" "$LOA_DRM_OUTPUT" "$LOA_SCREEN_TRANSFORM" || exit 1
+    chown -R "$LOA_USER" "$SESSION_HOME/.config/denial"
+fi
 chmod 1777 /tmp/.X11-unix
 
 udev_running=0
@@ -116,46 +101,10 @@ if [ "$udev_running" -eq 0 ]; then
 fi
 udevadm trigger --subsystem-match=drm --action=add 2>/dev/null || true
 udevadm trigger --subsystem-match=input --action=add 2>/dev/null || true
-udevadm settle 2>/dev/null || sleep 1
+udevadm settle --timeout=5 2>/dev/null || sleep 1
 
-# Synthesize minimal udev database entries if systemd-udevd could not populate /run/udev/data
-mkdir -p /run/udev/data
-for drm_dev in /sys/class/drm/card[0-9]*; do
-    [ -r "$drm_dev/dev" ] || continue
-    case "$(basename "$drm_dev")" in *-*) continue ;; esac
-    majmin=$(cat "$drm_dev/dev" 2>/dev/null)
-    [ -n "$majmin" ] || continue
-    if [ ! -f "/run/udev/data/c$majmin" ]; then
-        printf 'E:ID_SEAT=seat0\nE:SUBSYSTEM=drm\nE:DEVNAME=/dev/dri/%s\nE:DEVTYPE=drm_minor\nG:seat\nG:uaccess\nQ:seat\nQ:uaccess\n' "$(basename "$drm_dev")" > "/run/udev/data/c$majmin"
-    fi
-done
-for ev_dev in /sys/class/input/event*; do
-    [ -r "$ev_dev/dev" ] || continue
-    majmin=$(cat "$ev_dev/dev" 2>/dev/null)
-    [ -n "$majmin" ] || continue
-    if [ ! -f "/run/udev/data/c$majmin" ]; then
-        ev_name=$(basename "$ev_dev")
-        dev_phys_name=$(cat "$ev_dev/device/name" 2>/dev/null || true)
-        printf 'E:ID_SEAT=seat0\nE:SUBSYSTEM=input\nE:DEVNAME=/dev/input/%s\nE:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\nE:ID_INPUT_KEY=1\nG:seat\nQ:seat\n' "$ev_name" > "/run/udev/data/c$majmin"
-        if [ -n "${TOUCH_CALIBRATION_MATRIX:-}" ] && [ -n "${TOUCH_NAME:-}" ] && [ "$dev_phys_name" = "$TOUCH_NAME" ]; then
-            printf 'E:LIBINPUT_CALIBRATION_MATRIX=%s\n' "$TOUCH_CALIBRATION_MATRIX" >> "/run/udev/data/c$majmin"
-        fi
-    fi
-done
-for bl_dev in /sys/class/backlight/*; do
-    [ -d "$bl_dev" ] || continue
-    bl_name=$(basename "$bl_dev")
-    chmod 666 "$bl_dev/brightness" 2>/dev/null || true
-    if [ ! -f "/run/udev/data/+backlight:$bl_name" ]; then
-        printf 'E:SUBSYSTEM=backlight\nE:ID_SEAT=seat0\nG:seat\nG:uaccess\n' > "/run/udev/data/+backlight:$bl_name"
-    fi
-done
-if [ -r /sys/class/net/wlan0/ifindex ]; then
-    wlan_idx=$(cat /sys/class/net/wlan0/ifindex 2>/dev/null || true)
-    if [ -n "$wlan_idx" ] && [ ! -f "/run/udev/data/n$wlan_idx" ]; then
-        printf 'E:SUBSYSTEM=net\nE:INTERFACE=wlan0\nE:ID_NET_DRIVER=wlan\nE:NM_UNMANAGED=0\n' > "/run/udev/data/n$wlan_idx"
-    fi
-fi
+# Populate only missing metadata from actual device capabilities.
+python3 /usr/local/lib/loa/udev.py --touch-name "$TOUCH_NAME" --calibration "$TOUCH_CALIBRATION_MATRIX" || exit 1
 
 # Start system D-Bus, login1 brightness bridge, and NetworkManager
 if command -v dbus-daemon >/dev/null 2>&1; then
@@ -166,59 +115,29 @@ if command -v dbus-daemon >/dev/null 2>&1; then
     if [ -x /usr/local/bin/loa-logind-backlight.py ] && command -v python3 >/dev/null 2>&1; then
         python3 /usr/local/bin/loa-logind-backlight.py >/dev/null 2>&1 &
     fi
-    if command -v NetworkManager >/dev/null 2>&1; then
+    if [ "$LOA_WIFI_HANDOFF" = '1' ] && command -v NetworkManager >/dev/null 2>&1; then
+        if [ -x /usr/lib/nm-dispatcher ]; then
+            /usr/lib/nm-dispatcher --persist --debug >/tmp/loa-dispatcher.log 2>&1 &
+        fi
         mkdir -p /etc/NetworkManager/conf.d
-        printf '[main]\nplugins=keyfile\n[keyfile]\nunmanaged-devices=none\n[device]\nwifi.scan-rand-mac-address=no\n' > /etc/NetworkManager/conf.d/99-loa-managed.conf
+        printf '[main]\nauth-polkit=false\nplugins=keyfile\nhostname-mode=none\n[keyfile]\nunmanaged-devices=none\n[device]\nwifi.scan-rand-mac-address=no\n' > /etc/NetworkManager/conf.d/99-loa-managed.conf
         if [ -f /usr/local/lib/libudev.so.1 ]; then
-            LD_PRELOAD=/usr/local/lib/libudev.so.1 wpa_supplicant -u -s >/dev/null 2>&1 &
-            LD_PRELOAD=/usr/local/lib/libudev.so.1 NetworkManager --no-daemon >/dev/null 2>&1 &
+            LD_PRELOAD=/usr/local/lib/libudev.so.1 wpa_supplicant -u -s >/tmp/loa-wpa.log 2>&1 &
+            LD_PRELOAD=/usr/local/lib/libudev.so.1 NetworkManager --debug >/tmp/loa-networkmanager.log 2>&1 &
         else
-            wpa_supplicant -u -s >/dev/null 2>&1 &
-            NetworkManager --no-daemon >/dev/null 2>&1 &
+            wpa_supplicant -u -s >/tmp/loa-wpa.log 2>&1 &
+            NetworkManager --debug >/tmp/loa-networkmanager.log 2>&1 &
         fi
     fi
 fi
 
-# Lightweight KEY_POWER hardware backlight toggle (sleep/wake without systemd-logind)
-if command -v python3 >/dev/null 2>&1; then
-    python3 -c '
-import glob, os, struct, select
-evs = []
-for p in sorted(glob.glob("/dev/input/event*")):
-    try:
-        evs.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))
-    except OSError:
-        pass
-bls = [b for b in glob.glob("/sys/class/backlight/*") if os.path.exists(b + "/brightness") and os.path.exists(b + "/max_brightness")]
-saved = {}
-while evs and bls:
-    r, _, _ = select.select(evs, [], [], 5.0)
-    for fd in r:
-        try:
-            data = os.read(fd, 24 * 16)
-        except OSError:
-            continue
-        for i in range(0, len(data) - 23, 24):
-            _, _, ev_type, ev_code, ev_val = struct.unpack("qqHHi", data[i:i+24])
-            if ev_type == 1 and ev_code == 116 and ev_val == 1:
-                for b in bls:
-                    try:
-                        cur = int(open(b + "/brightness").read().strip())
-                        mx = int(open(b + "/max_brightness").read().strip())
-                        if cur > 0:
-                            saved[b] = cur
-                            open(b + "/brightness", "w").write("0")
-                        else:
-                            open(b + "/brightness", "w").write(str(saved.get(b, max(1, mx * 75 // 100))))
-                    except Exception:
-                        pass
-' >/dev/null 2>&1 &
-    POWER_TOGGLE_PID=$!
-fi
+# Input policy, including power keys, belongs exclusively to the compositor.
 
-export XDG_RUNTIME_DIR=/tmp/runtime
+export XDG_RUNTIME_DIR="$SESSION_RUNTIME"
 export TMPDIR=/tmp
-export HOME=/root
+export HOME="$SESSION_HOME"
+export XDG_SESSION_ID=loa
+export XDG_SEAT=seat0
 export LANG=C.UTF-8
 
 # Graphics engine configuration
@@ -267,27 +186,40 @@ fi
 
 export SEATD_VTBOUND=0
 export LIBSEAT_BACKEND=seatd
-[ -e /dev/dri/card0 ] && export WLR_DRM_DEVICES=/dev/dri/card0
-seatd -g video -u root &
+[ -e ${LOA_DRM_DEVICE} ] && export WLR_DRM_DEVICES=${LOA_DRM_DEVICE}
+seatd -g video &
 SEATD_PID=$!
 sleep 1
 export SEATD_SOCK=/run/seatd.sock
 
-if [ "$LOA_WIFI_HANDOFF" = '1' ] && ! command -v NetworkManager >/dev/null 2>&1 && [ -f /etc/wpa_supplicant/wpa_supplicant.conf ] && command -v wpa_supplicant >/dev/null 2>&1; then
-    ip addr flush dev wlan0 2>/dev/null || true
-    ip link set wlan0 up 2>/dev/null || true
-    wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant/wpa_supplicant.conf 2>/dev/null || true
-    command -v dhcpcd >/dev/null 2>&1 && dhcpcd -b wlan0 2>/dev/null || true
+if [ "$LOA_WIFI_HANDOFF" = '1' ] && ! command -v NetworkManager >/dev/null 2>&1 && [ -f /etc/wpa_supplicant/wpa_supplicant.conf ]; then
+    for wireless in /sys/class/net/*/wireless; do
+        [ -d "$wireless" ] || continue
+        iface="${wireless%/wireless}"
+        iface="${iface##*/}"
+        ip link set "$iface" up 2>/dev/null || continue
+        wpa_supplicant -B -i "$iface" -c /etc/wpa_supplicant/wpa_supplicant.conf || continue
+        command -v dhcpcd >/dev/null 2>&1 && dhcpcd -b "$iface"
+    done
 fi
 
-# Ensure root has default PIN 1234 if shadow password is unset/locked
-if [ -r /etc/shadow ]; then
-    root_hash=$(awk -F: '$1 == "root" {print $2; exit}' /etc/shadow 2>/dev/null)
-    case "$root_hash" in
-        ""|"!"|"*"|!*|[*]*)
-            echo "root:1234" | chpasswd 2>/dev/null || true
-            ;;
-    esac
+if [ -f /etc/pam.d/loa-denial ]; then
+    python3 /usr/local/lib/loa/auth.py --user "$LOA_USER" >/tmp/loa-auth.log 2>&1 &
+    AUTH_PID=$!
+    for attempt in 1 2 3 4 5; do
+        [ -S /run/loa/auth.sock ] && break
+        kill -0 "$AUTH_PID" 2>/dev/null || exit 1
+        sleep 1
+    done
+    [ -S /run/loa/auth.sock ] || exit 1
+    export DENIAL_PAM_SERVICE=loa-denial
+fi
+
+# Linux owns audio policy where an ALSA device is exposed by the host kernel.
+if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
+    as_user pipewire >/tmp/loa-pipewire.log 2>&1 &
+    command -v wireplumber >/dev/null 2>&1 && as_user wireplumber >/tmp/loa-wireplumber.log 2>&1 &
+    command -v pipewire-pulse >/dev/null 2>&1 && as_user pipewire-pulse >/tmp/loa-pipewire-pulse.log 2>&1 &
 fi
 
 launch_denial() {
@@ -311,7 +243,7 @@ launch_denial() {
         EXTRA_DENIAL_ARGS="--software-rendering"
     fi
     echo "[LOA] Launching Denial WM (profile=$DENIAL_SHELL_PROFILE) directly on DRM/KMS via seatd..."
-    dbus-run-session -- denial-session --device /dev/dri/card0 --no-polkit-agent $EXTRA_DENIAL_ARGS
+    as_user dbus-run-session -- denial-session --device ${LOA_DRM_DEVICE} --no-polkit-agent $EXTRA_DENIAL_ARGS
     return $?
 }
 
@@ -320,7 +252,7 @@ launch_hyprland() {
     export XDG_CURRENT_DESKTOP=Hyprland
     export XDG_SESSION_TYPE=wayland
     export XDG_SESSION_DESKTOP=Hyprland
-    export AQ_DRM_DEVICES="/dev/dri/card0"
+    export AQ_DRM_DEVICES="${LOA_DRM_DEVICE}"
     export AQ_NO_MODIFIERS=1
     if [ -f /usr/local/lib/libudev.so.1 ]; then
         export LD_PRELOAD="/usr/local/lib/libudev.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
@@ -329,7 +261,7 @@ launch_hyprland() {
         export WLR_RENDERER_ALLOW_SOFTWARE=1
     fi
     echo "[LOA] Launching Hyprland directly on DRM/KMS via seatd..."
-    dbus-run-session -- Hyprland --i-am-really-stupid
+    as_user dbus-run-session -- Hyprland
     return $?
 }
 
@@ -337,14 +269,14 @@ PHOSH_BIN='/usr/libexec/phosh'
 [ -x "$PHOSH_BIN" ] || PHOSH_BIN=$(command -v phosh || echo '/usr/libexec/phosh')
 
 launch_phosh() {
-    dbus-run-session -- phoc -S $PHOC_CFG_FLAG -E "$PHOSH_BIN -U"
+    as_user dbus-run-session -- phoc -S $PHOC_CFG_FLAG -E "$PHOSH_BIN -U"
     return $?
 }
 
 launch_plasma_mobile() {
     command -v kwin_wayland >/dev/null 2>&1 || return 1
     command -v startplasmamobile >/dev/null 2>&1 || return 1
-    export KWIN_DRM_DEVICES=/dev/dri/card0
+    export KWIN_DRM_DEVICES=${LOA_DRM_DEVICE}
     export QT_QPA_PLATFORM=wayland
     export XDG_SESSION_TYPE=wayland
     export XDG_CURRENT_DESKTOP=KDE
@@ -356,7 +288,7 @@ launch_plasma_mobile() {
     else
         export KWIN_COMPOSE=O2ES
     fi
-    dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
+    as_user dbus-run-session -- kwin_wayland --drm --xwayland --exit-with-session=startplasmamobile
     return $?
 }
 
@@ -377,7 +309,8 @@ case "$RESOLVED_DESKTOP" in
     denial)        launch_denial ;;
     hyprland)      launch_hyprland ;;
     plasma-mobile) launch_plasma_mobile ;;
-    *)             launch_phosh ;;
+    phosh)         launch_phosh ;;
+    *)             echo "ERROR: Unknown desktop: $RESOLVED_DESKTOP" >&2; exit 1 ;;
 esac
 RC=$?
 
@@ -403,13 +336,19 @@ loa_launch_chroot() {
     if command -v setpriv >/dev/null 2>&1; then
         setpriv --reuid=0 --regid=0 --clear-groups --groups=0,3003,3004 \
             chroot "$CHROOT_ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=/tmp HOME=/root \
-            "$TARGET_SHELL" -l /tmp/loa-session.sh > "$LOG_FILE" 2>&1
+            "$TARGET_SHELL" -l /tmp/loa-session.sh &
+        SESSION_PID=$!
+        wait "$SESSION_PID"
     elif command -v busybox >/dev/null 2>&1 && busybox chpst --help >/dev/null 2>&1; then
         busybox chpst -u 0:0:0,3003,3004 \
             chroot "$CHROOT_ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=/tmp HOME=/root \
-            "$TARGET_SHELL" -l /tmp/loa-session.sh > "$LOG_FILE" 2>&1
+            "$TARGET_SHELL" -l /tmp/loa-session.sh &
+        SESSION_PID=$!
+        wait "$SESSION_PID"
     else
         chroot "$CHROOT_ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=/tmp HOME=/root \
-            "$TARGET_SHELL" -l /tmp/loa-session.sh > "$LOG_FILE" 2>&1
+            "$TARGET_SHELL" -l /tmp/loa-session.sh &
+        SESSION_PID=$!
+        wait "$SESSION_PID"
     fi
 }

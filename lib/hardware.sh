@@ -3,6 +3,18 @@
 #  LOA - Hardware, Chroot & GPU Profile Detection
 # ============================================================================
 
+loa_session_active() {
+    [ -r "$SCRIPT_DIR/session.pid" ] || return 1
+    session_pid=$(cat "$SCRIPT_DIR/session.pid")
+    case "$session_pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$session_pid" -gt 1 ] || return 1
+    if [ -r "$SCRIPT_DIR/session.boot" ]; then
+        [ "$(cat "$SCRIPT_DIR/session.boot")" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 1
+    fi
+    kill -0 "$session_pid" 2>/dev/null || return 1
+    tr '\000' ' ' < "/proc/$session_pid/cmdline" | grep -q 'loa[.]sh'
+}
+
 loa_escalate_root() {
     if [ "$(id -u 2>/dev/null)" -ne 0 ]; then
         echo "ERROR: Root access is required to run LOA." >&2
@@ -24,6 +36,9 @@ loa_resolve_chroot() {
     if [ -z "$CHROOT_ROOT" ] || [ "$CHROOT_ROOT" = "auto" ]; then
         if [ -n "${LOA_DISTRO:-}" ] && [ -d "/data/local/chroot/$LOA_DISTRO" ]; then
             CHROOT_ROOT="/data/local/chroot/$LOA_DISTRO"
+        elif [ -n "${LOA_DISTRO:-}" ] && [ "$LOA_DISTRO" != "auto" ]; then
+            echo "ERROR: Requested distribution is not installed: $LOA_DISTRO" >&2
+            exit 1
         else
             for candidate in \
                 /data/local/chroot/archlinux \
@@ -162,7 +177,7 @@ detect_gpu_profile() {
     MALI_DDK_VER=""
     DISPLAY_BACKEND="none"
 
-    if [ -e /dev/dri/card0 ]; then
+    if [ -e "${DRM_DEVICE:-/dev/dri/card0}" ]; then
         DISPLAY_BACKEND="drm-kms"
     elif [ -e /dev/fb0 ] || [ -e /dev/graphics/fb0 ]; then
         DISPLAY_BACKEND="fbdev"
@@ -260,13 +275,24 @@ detect_gpu_profile() {
 loa_detect_all() {
     detect_composer_service
     detect_drm_output
+    DRM_DEVICE="${DRM_DEVICE:-auto}"
+    if [ "$DRM_DEVICE" = "auto" ]; then
+        DRM_DEVICE=""
+        for status in /sys/class/drm/card*-*/status; do
+            [ -r "$status" ] || continue
+            [ "$(cat "$status")" = "connected" ] || continue
+            card="${status#/sys/class/drm/}"
+            DRM_DEVICE="/dev/dri/${card%%-*}"
+            break
+        done
+        [ -n "$DRM_DEVICE" ] || DRM_DEVICE=/dev/dri/card0
+    fi
     detect_touch_device
     detect_gpu_profile
 
     SCREEN_TRANSFORM="${SCREEN_TRANSFORM:-normal}"
-    LOA_DESKTOP="${LOA_DESKTOP:-auto}"
-    KILL_SYSTEM_SERVER="${KILL_SYSTEM_SERVER:-auto}"
-    LOA_WIFI_HANDOFF="${LOA_WIFI_HANDOFF:-0}"
+    LOA_DESKTOP="${LOA_DESKTOP:-denial}"
+    LOA_WIFI_HANDOFF="${LOA_WIFI_HANDOFF:-1}"
     LOA_QUIESCE_ANDROID="${LOA_QUIESCE_ANDROID:-1}"
 
     echo "[LOA] Chroot root     : $CHROOT_ROOT"

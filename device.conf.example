@@ -1,48 +1,18 @@
-# ============================================================================
-#  Optional Override Configuration for LOA (loa.sh)
-#
-#  loa.sh detects all parameters below autonomously at runtime.
-#  Copy this file to "device.conf" in the same directory as loa.sh ONLY if you
-#  need to override an automatically detected value for a specific device.
-# ============================================================================
-
-# Path to the Debian chroot root filesystem.
-# Default "auto" checks /data/local/chroot/debian first, then /data/local/debian.
-DEBIAN_ROOT="/data/local/chroot/debian"
-
-# Composer HAL service name ("auto", exact service name, or "none").
-# "auto" queries init properties and running composer services automatically.
+# Trusted shell configuration. Copy to device.conf and upload explicitly.
+# Prefer --configure-display for rotation and touch orientation.
+CHROOT_ROOT="auto"
+LOA_USER="loa"
 COMPOSER_SERVICE="auto"
-
-# Whether to terminate residual system_server processes after stopping zygote.
-# "auto" checks if system_server remains active and terminates it if needed.
-# Valid values: auto, 0, 1
-KILL_SYSTEM_SERVER="auto"
-
-# Touchscreen input device name and calibration matrix.
-# "auto" detects multitouch evdev devices via /proc/bus/input/devices.
-# Leave CALIBRATION_MATRIX empty unless rotating the display requires remapping.
+DRM_DEVICE="auto"
+DRM_OUTPUT="auto"
 TOUCH_DEVICE_NAME="auto"
 CALIBRATION_MATRIX=""
-
-# DRM connector output name ("auto", or e.g. DSI-1, eDP-1) and rotation.
-# Valid SCREEN_TRANSFORM values: normal, 90, 180, 270
-DRM_OUTPUT="auto"
 SCREEN_TRANSFORM="normal"
-
-# Desktop session selection ("auto", "plasma-mobile", "phosh").
-# "auto" prefers KDE Plasma Mobile when kwin_wayland and startplasma-mobile are installed,
-# otherwise launches Phosh.
-LOA_DESKTOP="auto"
-
-# Graphics renderer selection ("auto", "vulkan", "gles2", "libmali", "virpipe", "pixman").
-# "auto" selects official Turnip KGSL + Zink on Qualcomm Adreno, mainline Mesa GLES2 where
-# available, official ARM libmali GBM/Wayland if installed, Android Bionic virgl_test_server
-# (virpipe) when present, or software pixman safely.
+LOA_DISPLAY_CONFIGURED="0"
+LOA_DESKTOP="denial"
+DENIAL_SHELL_PROFILE="auto"
 LOA_RENDERER="auto"
-
-# Optional Wi-Fi handoff inside the chroot ("0" or "1").
-# When "0" (default), LOA preserves the host Wi-Fi link and routes chroot traffic over it.
-# When "1", LOA stops the host wpa_supplicant service and runs Debian's wpa_supplicant on wlan0
-# using /etc/wpa_supplicant/wpa_supplicant.conf.
-LOA_WIFI_HANDOFF="0"
+LOA_WIFI_HANDOFF="1"
+# Temporarily register only the dedicated Linux UID with Android network policy.
+LOA_ANDROID_NETWORK_ACCESS="1"
+LOA_QUIESCE_ANDROID="1"

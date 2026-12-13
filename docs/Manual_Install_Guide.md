@@ -1,125 +1,111 @@
-# LOA Installation Guide
+# Installation guide
 
-This guide describes how to deploy a **Debian + Phosh** desktop environment alongside an existing Android or AOSP-based system using **`android_chroot`**, **`setup-debian-phosh.sh`**, and the autonomous **`loa.sh`** launcher.
+This guide covers the recommended **Arch Linux ARM64 + Denial WM** installation. Run commands on your computer unless stated otherwise. LOA does not flash an image or replace Android.
 
-LOA renders directly to the device's internal display via kernel **DRM/KMS** and suspends the host Android/AOSP graphics stack only for the duration of the Linux session. No device-specific compilation or system partition modification is required.
+## 1. Prepare the device
 
----
+1. Ensure the device has root access and a usable DRM/KMS display interface.
+2. Enable USB debugging, connect a USB data cable, unlock the device, and authorize the computer.
+3. Install Git, Python 3.10 or newer, and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) on your computer. Ensure `adb` is in PATH.
+4. Connect the device to the internet and leave enough space for the rootfs, package cache, installed applications, and updates. Requirements depend on the packages you choose.
+5. Save Android application work. LOA stops the Android framework for the Linux session.
 
-## 1. Prerequisites
+Keep the device charged and connected throughout installation. On Windows, replace `python3` with `python` if necessary.
 
-- **Target Device:** An Android or AOSP-based device with **DRM/KMS** kernel support and **root access**.
-- **Host Machine:** Python 3 and [Android Platform Tools (`adb`)](https://developer.android.com/tools/releases/platform-tools) with USB debugging enabled on the device.
+## 2. Download the projects and inspect hardware
 
----
-
-## 2. Deploy the Debian Chroot (`android_chroot`)
-
-From the host machine, deploy a Debian root filesystem to `/data/local/chroot/debian` using `android_chroot.py`:
-
-```bash
-python3 ../android_chroot/android_chroot.py -d debian -r trixie
-```
-
-Once deployment completes, `/data/local/bin/android_chroot` and `/data/local/chroot/debian` are ready on the device.
-
----
-
-## 3. Provision Debian + Phosh
-
-Push `setup-debian-phosh.sh` into the chroot and execute it inside the Debian environment:
+Clone both repositories into the same parent directory:
 
 ```bash
-adb push setup-debian-phosh.sh /data/local/tmp/setup-debian-phosh.sh
-adb shell "su -c 'cp /data/local/tmp/setup-debian-phosh.sh /data/local/chroot/debian/root/setup-debian-phosh.sh && chmod +x /data/local/chroot/debian/root/setup-debian-phosh.sh'"
-adb shell "su -c '/data/local/bin/android_chroot debian'"
+git clone https://github.com/arr3sx/android_chroot.git
+git clone https://github.com/arr3sx/LOA.git
+cd LOA
+adb devices -l
+python3 loa.py
+python3 loa.py --compat
 ```
 
-Inside the Debian chroot shell:
+The report should show root access, `aarch64`, and DRM/KMS. A framebuffer-only device cannot use the recommended Denial workflow. Check the [recorded results](Tested_Devices.md); kernel version and GPU name alone do not establish compatibility.
+
+Replace `DEVICE_SERIAL` in every following command. With several devices connected, LOA requires explicit selection before making changes.
+
+## 3. Select Denial packages
+
+The default installer uses the Denial Arch repository. The validated 90 Hz Qualcomm timing fix in the project tests came from [CI run 49015609898](https://github.com/denialwm/denial/actions/runs/49015609898).
+
+To reproduce that build, install the GitHub CLI, authenticate using `gh auth login`, and download its ARM64 artifact:
 
 ```bash
-bash /root/setup-debian-phosh.sh
-exit
+gh run download 49015609898 --repo denialwm/denial --name denial-dev-validated-candidate-aarch64-49015609898 --dir denial-candidate
 ```
 
-`setup-debian-phosh.sh` installs `phosh`, `phoc`, `squeekboard`, `seatd`, `udev`, `dbus`, `xwayland`, `wlr-randr`, Mesa/Vulkan drivers (`mesa-vulkan-drivers`, `libgl1-mesa-dri`, `libegl-mesa0`, `libgles2-mesa`), and diagnostic utilities (`vulkan-tools`, `mesa-utils`, `evtest`, `lsof`).
+The download contains `denial-dev-aarch64-candidate.tar`. Pass that tar bundle to LOA; do not extract and install individual unmatched compositor/engine versions. Artifact retention and availability are controlled by upstream.
 
----
+## 4. Install
 
-## 4. Launch LOA (`loa.sh`)
-
-Push `loa.sh` (and optionally `script.sh` for legacy invocation compatibility) to the device:
+For repository packages:
 
 ```bash
-adb push loa.sh /data/local/tmp/loa.sh
-adb shell "su -c 'chmod +x /data/local/tmp/loa.sh'"
+python3 loa.py --serial DEVICE_SERIAL --install
 ```
 
-Start the graphical Debian + Phosh session:
+For the tested development candidate:
 
 ```bash
-adb shell "su -c '/data/local/tmp/loa.sh'"
+python3 loa.py --serial DEVICE_SERIAL --install --denial-bundle denial-candidate/denial-dev-aarch64-candidate.tar
 ```
 
-At launch, `loa.sh` automatically:
-1. Locates the Debian root filesystem (`/data/local/chroot/debian` or `/data/local/debian`).
-2. Detects the active composer HAL service (`COMPOSER_SERVICE`) or sets `none` for passthrough implementations.
-3. Detects the connected DRM display connector (`DRM_OUTPUT`) and ensures panel backlight is non-zero.
-4. Detects multitouch input devices via `/proc/bus/input/devices`.
-5. Selects the optimal renderer (`vulkan` via Turnip + Zink on Qualcomm Adreno when ICDs are present, `gles2` on DRM render-node GPUs, or `pixman` fallback).
-6. Suspends the Android/AOSP display stack (`zygote`, residual `system_server` if needed, `surfaceflinger`, and composer HAL), mounts chroot filesystems, and starts `phoc` + `phosh`.
-7. Restores the Android/AOSP display stack on exit via its cleanup trap.
+Choose and confirm the Linux user's password when prompted. Interactive installation also offers display orientation and touch setup. LOA validates the password before installation and sends it through stdin, not a command-line argument. The desktop user is `loa`; neither root nor loa receives a shared default password. Password-authenticated sudo is configured inside Linux where the host kernel permits standard setuid privilege changes. The tested Samsung firmware locks securebits and rejects sudo's root-group transition; use host-side provisioning for administration on that configuration.
 
-Session logs are written to `/data/local/tmp/loa.log` on the device.
+Installation downloads a rootfs through android_chroot, deploys LOA, installs packages and compatibility helpers, and sets the user password. The Denial repository currently uses `SigLevel = Never`; pacman does not signature-verify that repository's packages. Explicit development bundles are checked against their bundled `SHA256SUMS`; this checks integrity, not independent publisher authenticity.
 
----
-
-## 5. Optional Overrides (`device.conf`)
-
-For most devices, no manual configuration is required. If a specific device needs manual overrides (for example, screen rotation or touchscreen calibration), copy `device.conf.example` to `device.conf` in the same directory as `loa.sh`:
-
-```ini
-DEBIAN_ROOT="/data/local/chroot/debian"
-COMPOSER_SERVICE="auto"
-KILL_SYSTEM_SERVER="auto"
-TOUCH_DEVICE_NAME="auto"
-CALIBRATION_MATRIX=""
-DRM_OUTPUT="auto"
-SCREEN_TRANSFORM="normal"
-LOA_RENDERER="auto"
-```
-
-### Touchscreen Calibration Matrices (When Rotating the Display)
-
-If `SCREEN_TRANSFORM` is changed from `normal` (e.g., `90`, `180`, or `270`), touch coordinates may need a libinput transformation matrix depending on the physical digitizer orientation:
-
-| Observed Touch Behavior | `CALIBRATION_MATRIX` |
-|---|---|
-| Both axes inverted (180°) | `-1 0 1 0 -1 1` |
-| Right maps to Up, Down maps to Right | `0 -1 1 1 0 0` |
-| Left maps to Down, Up maps to Left | `0 1 0 -1 0 1` |
-| Orientation already matches display | Leave empty (`""`) |
-
-Push `device.conf` next to `loa.sh`:
+An existing Arch rootfs is never automatically deleted. Use `--provision` to prepare or update an existing rootfs:
 
 ```bash
-adb push device.conf /data/local/tmp/device.conf
+python3 loa.py --serial DEVICE_SERIAL --provision
+python3 loa.py --serial DEVICE_SERIAL --set-password
 ```
 
----
+Add `--denial-bundle ...` to provisioning when selecting a candidate. A candidate compositor/engine pair is pinned with `IgnorePkg` so a routine system update does not silently replace it. Provisioning preserves existing passwords unless you request a change.
 
-## 6. Returning to Android / AOSP
+For unattended installations, `--password-stdin` reads one password line from stdin. Keep credentials out of shell history, files committed to Git, and command-line arguments. Do not launch after a failed installation. A remote provisioning command can outlive an ADB timeout; inspect the device before retrying.
 
-When the Phosh session exits (or receives `INT`/`TERM`), `loa.sh` terminates chroot compositor/session processes, clears `init.svc_debug.no_fatal.*` flags, and restarts the composer HAL, `surfaceflinger`, and `zygote`. If the host system fails to resume cleanly on a specific firmware, reboot the device (`adb reboot`).
+## 5. Start Linux
 
----
+```bash
+python3 loa.py --serial DEVICE_SERIAL --push --launch --profile mobile
+```
 
-## 7. Troubleshooting
+Use `--profile desktop` for a desktop shell, or `--profile auto` to select from the configured transform. LOA waits for a running supervisor and a Wayland socket; this does not verify every application or hardware feature.
 
-| Symptom | Likely Cause | Resolution |
-|---|---|---|
-| `Could not make device fd drm master` in `/data/local/tmp/loa.log` | Host composer HAL did not release DRM master. | Inspect `getprop \| grep composer` on the device and set `COMPOSER_SERVICE` explicitly in `device.conf`. |
-| Display renders, but touch input does not respond | Host process still holds `/dev/input/event*` open, or digitizer requires calibration. | Verify with `lsof /dev/input/event*`; set `KILL_SYSTEM_SERVER=1` or specify `TOUCH_DEVICE_NAME` in `device.conf`. |
-| Display is visible but extremely dim | Backlight sysfs node reports low brightness from the host session. | Inspect `/sys/class/backlight/*/brightness` and write a higher value up to `max_brightness`. |
-| Adreno device falls back to `pixman` | Freedreno/Turnip Vulkan ICD is missing in the chroot. | Ensure `mesa-vulkan-drivers` is installed via `setup-debian-phosh.sh` and `/usr/share/vulkan/icd.d/freedreno_icd.*.json` exists. |
-| Rotation applied but touch is misaligned | Digitizer axes differ from `SCREEN_TRANSFORM`. | Set `TOUCH_DEVICE_NAME` and test values from the `CALIBRATION_MATRIX` table above in `device.conf`. |
+The desktop runs as `loa`, with its home at `/home/loa` and runtime directory at `/run/user/UID`. The installer chooses an unused UID in 60000–64999 to avoid Android's system accounts. Root manages hardware handover and system services.
+
+Verify touch, brightness, networking, and a native Wayland application. Denial receives the power key directly; the current tested downstream Qualcomm screen-off limitation is documented in the [live test report](Live_Test_Report.md).
+
+## 6. Configure orientation and touch
+
+If orientation or touch mapping is wrong:
+
+```bash
+python3 loa.py --serial DEVICE_SERIAL --configure-display
+```
+
+Hold the device as you intend to use it. Select the output rotation and touchscreen, then tap and release the physical **upper-left**, **upper-right**, and **lower-left** corners when prompted. Each tap has a 60-second timeout.
+
+The wizard infers the axis rotation/inversion from the three points. It does not stretch the touchscreen to compensate for imprecise corner taps. Confirm the result, stop the session, and launch again. Saved choices belong to this installation; no model-specific preset is added to LOA. See [configuration](Configuration.md) for details and limitations.
+
+## 7. Stop, update, or recover
+
+Use Denial's normal session exit action, or request it from your computer:
+
+```bash
+python3 loa.py --serial DEVICE_SERIAL --stop
+```
+
+LOA requests normal termination and waits for cleanup. It does not escalate to SIGKILL. Android services that were running are restarted, and the prior SELinux and Rescue Party values are restored. A brief USB/ADB reconnection can occur while Android returns.
+
+To update LOA, stop the session, run `git pull --ff-only` in the checkout, and launch again with `--push`. To update Linux packages, use `sudo pacman -Syu` from a Linux terminal. Inspect any Denial package pin before changing the selected compositor/engine pair.
+
+Change your Linux password later using `passwd` inside the user session or `python3 loa.py --serial DEVICE_SERIAL --set-password` from the computer.
+
+If Android does not recover, collect logs and use `adb -s DEVICE_SERIAL reboot`. Read [troubleshooting](Troubleshooting.md) before starting another session. Reboots and abrupt termination do not run normal cleanup.

@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus()
+name = dbus.service.BusName("org.freedesktop.login1", bus)
+
+class Manager(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="u", out_signature="o")
+    def GetSessionByPID(self, pid):
+        return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="s", out_signature="o")
+    def GetSession(self, sid):
+        return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
+
+class Session(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.login1.Session", in_signature="ssu", out_signature="")
+    def SetBrightness(self, subsystem, dev_name, brightness):
+        if subsystem != "backlight" or not dev_name or Path(dev_name).name != dev_name or dev_name in (".", ".."):
+            raise dbus.exceptions.DBusException("Invalid backlight device")
+        device = Path("/sys/class/backlight") / dev_name
+        maximum = int((device / "max_brightness").read_text())
+        value = int(brightness)
+        if not 0 <= value <= maximum:
+            raise dbus.exceptions.DBusException("Brightness out of range")
+        (device / "brightness").write_text(str(value))
+
+    @dbus.service.method("org.freedesktop.login1.Session", in_signature="b", out_signature="")
+    def SetLockedHint(self, locked):
+        pass
+
+Manager(bus, "/org/freedesktop/login1")
+Session(bus, "/org/freedesktop/login1/session/auto")
+GLib.MainLoop().run()

@@ -16,6 +16,13 @@ import shutil
 import subprocess
 import sys
 import re
+import shlex
+import hashlib
+import tarfile
+import tempfile
+import time
+import getpass
+import json
 from pathlib import Path
 
 
@@ -31,7 +38,7 @@ DENIAL_COMPATIBLE_DISTROS = [
 ]
 
 
-def run_adb(args, serial=None, timeout=15):
+def run_adb(args, serial=None, timeout=15, input_text=None):
     cmd = ["adb"]
     if serial:
         cmd += ["-s", serial]
@@ -45,6 +52,8 @@ def run_adb(args, serial=None, timeout=15):
             timeout=timeout,
             encoding="utf-8",
             errors="replace",
+            input=input_text,
+            stdin=subprocess.DEVNULL if input_text is None else None,
         )
         return res.returncode, res.stdout.strip(), res.stderr.strip()
     except FileNotFoundError:
@@ -86,14 +95,22 @@ def list_devices():
     return devices
 
 
-def adb_root_shell(serial, shell_cmd, timeout=15):
-    rc, out, err = run_adb(["shell", f"su -c '{shell_cmd}'"], serial=serial, timeout=timeout)
-    if rc == 0:
-        return True, out
-    rc2, out2, _ = run_adb(["shell", f"su 0 sh -c '{shell_cmd}'"], serial=serial, timeout=timeout)
-    if rc2 == 0:
-        return True, out2
-    return False, err or out
+def adb_root_shell(serial, shell_cmd, timeout=15, input_text=None):
+    # Select the root invocation before running a potentially mutating command.
+    # A failed installer must never be executed again as a privilege fallback.
+    for prefix in ("su -G 3003 -G 3004 0 -c", "su -c", "su 0 sh -c"):
+        rc, out, err = run_adb(["shell", f"{prefix} 'id -u'"], serial=serial)
+        if rc == 0 and out.strip() == "0":
+            rc, out, err = run_adb(
+                ["shell", f"{prefix} {shlex.quote(shell_cmd)}"],
+                serial=serial, timeout=timeout, input_text=input_text,
+            )
+            return rc == 0, "\n".join(part for part in (out, err) if part)
+    rc, direct, _ = run_adb(["shell", "id -u"], serial=serial)
+    if rc == 0 and direct.strip() == "0":
+        rc, out, err = run_adb(["shell", shell_cmd], serial=serial, timeout=timeout, input_text=input_text)
+        return rc == 0, "\n".join(part for part in (out, err) if part)
+    return False, err or out or "Root access is unavailable."
 
 
 def probe_device(dev):
@@ -134,7 +151,8 @@ def probe_device(dev):
         "echo HW=$(getprop ro.hardware); "
         "echo PLAT=$(getprop ro.board.platform); "
         "echo FLAVOR=\"$(getprop ro.build.flavor) $(getprop ro.lineage.version)\"; "
-        "echo HAS_DRM=$([ -e /dev/dri/card0 ] && echo 1 || echo 0); "
+        "DRM_CARD=; for card in /dev/dri/card[0-9]*; do [ -c \"$card\" ] && DRM_CARD=$card && break; done; "
+        "echo DRM_CARD=$DRM_CARD; echo HAS_DRM=$([ -n \"$DRM_CARD\" ] && echo 1 || echo 0); "
         "echo HAS_RENDER=$([ -e /dev/dri/renderD128 ] && echo 1 || echo 0); "
         "echo HAS_FB=$([ -e /dev/fb0 -o -e /dev/graphics/fb0 ] && echo 1 || echo 0); "
         "echo HAS_KGSL=$([ -e /dev/kgsl-3d0 ] && echo 1 || echo 0); "
@@ -180,7 +198,7 @@ def probe_device(dev):
         info["os_type"] = "Android"
 
     if kv.get("HAS_DRM") == "1":
-        info["display_backend"] = "DRM/KMS (/dev/dri/card0)"
+        info["display_backend"] = f"DRM/KMS ({kv.get('DRM_CARD', '/dev/dri/card0')})"
     elif kv.get("HAS_FB") == "1":
         info["display_backend"] = "Framebuffer (/dev/fb0)"
     else:
@@ -260,7 +278,7 @@ def build_recommendations(info):
         else:
             gpu_method = "DRM/KMS software rendering (--software-rendering / pixman)."
             desktops = ["Denial WM (--software-rendering)", "Phosh / Weston"]
-        status = "SUPPORTED (Native DRM/KMS)"
+        status = "DRM/KMS DETECTED (live session validation required)"
     elif info["display_backend"].startswith("Framebuffer"):
         gpu_method = "Framebuffer (fbdev) software rendering via Weston fbdev or Xorg fbdev fallback."
         desktops = ["Weston (fbdev)", "Phosh (nested over Weston/Xorg fbdev)"]
@@ -308,93 +326,259 @@ def print_report(info):
 
 
 def print_compat_matrix():
-    print("\nCompatible LXC Distributions for Denial WM (https://github.com/arr3sx/android_chroot):")
+    print("\nRoot filesystem options (only Arch Linux has automatic Denial provisioning):")
     for distro, release, note in DENIAL_COMPATIBLE_DISTROS:
         print(f"  - {distro:<10} ({release:<8}) : {note}")
     print("\nSoC / GPU Support Matrix:")
     print("  - Qualcomm Adreno (/dev/kgsl-3d0) : Supported — Turnip KGSL + Zink (GLES 3.2 / Vulkan 1.3)")
-    print("  - ARM Mali (/dev/mali0)           : Supported — ARM libmali (matching DDK) / virpipe / software")
-    print("  - Mainline DRM (/dev/dri/render*) : Supported — Mainline Mesa (Panfrost / Panthor / Freedreno)")
+    print("  - ARM Mali (/dev/mali0)           : Device-specific — matching libmali / virpipe / software")
+    print("  - Mainline DRM (/dev/dri/render*) : Requires matching Mesa and kernel drivers")
     print("  - PowerVR / Unaccelerated fbdev   : Software rendering fallback only (no Denial KMS GPU)\n")
 
 
 def push_scripts(serial):
-    adb_root_shell(
+    ok, output = adb_root_shell(
         serial,
-        "rm -rf /data/local/tmp/loa /data/local/tmp/loa.sh && "
-        "mkdir -p /data/local/tmp/loa/lib && "
-        "chmod 777 /data/local/tmp/loa /data/local/tmp/loa/lib",
+        "mkdir -p /data/local/tmp/loa/lib /data/local/tmp/loa/helpers && "
+        "chown 2000:2000 /data/local/tmp/loa /data/local/tmp/loa/lib /data/local/tmp/loa/helpers && "
+        "chmod 0755 /data/local/tmp/loa /data/local/tmp/loa/lib /data/local/tmp/loa/helpers",
     )
+    if not ok:
+        print(f"ERROR preparing deployment directory: {output}", file=sys.stderr)
+        return False
     files = [
+        ("android/loa-network-policy.dex", "/data/local/tmp/loa/loa-network-policy.dex"),
+        ("helpers/loa-auth.py", "/data/local/tmp/loa/helpers/loa-auth.py"),
+        ("helpers/loa-exec.py", "/data/local/tmp/loa/helpers/loa-exec.py"),
+        ("helpers/loa-mounts.py", "/data/local/tmp/loa/helpers/loa-mounts.py"),
+        ("helpers/loa-user.py", "/data/local/tmp/loa/helpers/loa-user.py"),
+        ("helpers/loa-display.py", "/data/local/tmp/loa/helpers/loa-display.py"),
+        ("helpers/loa-network.py", "/data/local/tmp/loa/helpers/loa-network.py"),
+        ("helpers/loa-login1.py", "/data/local/tmp/loa/helpers/loa-login1.py"),
+        ("helpers/loa-udev.py", "/data/local/tmp/loa/helpers/loa-udev.py"),
         ("loa.sh", "/data/local/tmp/loa/loa.sh"),
         ("lib/hardware.sh", "/data/local/tmp/loa/lib/hardware.sh"),
         ("lib/android.sh", "/data/local/tmp/loa/lib/android.sh"),
         ("lib/session.sh", "/data/local/tmp/loa/lib/session.sh"),
-        ("setup-arch-denial.sh", "/data/local/tmp/loa/setup-arch-denial.sh"),
-        ("setup-arch-hyprland.sh", "/data/local/tmp/loa/setup-arch-hyprland.sh"),
-        ("setup-debian-phosh.sh", "/data/local/tmp/loa/setup-debian-phosh.sh"),
-        ("setup-debian-plasma-mobile.sh", "/data/local/tmp/loa/setup-debian-plasma-mobile.sh"),
+        ("installers/setup-arch-denial.sh", "/data/local/tmp/loa/setup-arch-denial.sh"),
+        ("installers/setup-arch-hyprland.sh", "/data/local/tmp/loa/setup-arch-hyprland.sh"),
+        ("installers/setup-debian-phosh.sh", "/data/local/tmp/loa/setup-debian-phosh.sh"),
+        ("installers/setup-debian-plasma-mobile.sh", "/data/local/tmp/loa/setup-debian-plasma-mobile.sh"),
     ]
     for rel_path, remote_path in files:
         src = SCRIPT_DIR / rel_path
-        if src.is_file():
-            rc, _, err = run_adb(["push", str(src), remote_path], serial=serial)
-            if rc != 0:
-                print(f"ERROR pushing {rel_path}: {err}", file=sys.stderr)
-                return False
-            adb_root_shell(serial, f"chmod 0755 {remote_path}")
+        if not src.is_file():
+            print(f"ERROR: Required runtime file missing: {src}", file=sys.stderr)
+            return False
+        rc, _, err = run_adb(["push", str(src), remote_path], serial=serial)
+        if rc != 0:
+            print(f"ERROR pushing {rel_path}: {err}", file=sys.stderr)
+            return False
+        mode = "0644" if rel_path.endswith(".dex") else "0755"
+        ok, output = adb_root_shell(serial, f"chmod {mode} {remote_path}")
+        if not ok:
+            print(f"ERROR setting permissions: {output}", file=sys.stderr)
+            return False
     # Maintain convenience symlink at legacy /data/local/tmp/loa.sh path
-    adb_root_shell(serial, "ln -sf /data/local/tmp/loa/loa.sh /data/local/tmp/loa.sh")
+    ok, output = adb_root_shell(serial, "ln -sf /data/local/tmp/loa/loa.sh /data/local/tmp/loa.sh")
+    if not ok:
+        print(f"ERROR creating launcher link: {output}", file=sys.stderr)
+        return False
     print("[LOA] Pushed modular LOA suite -> /data/local/tmp/loa/")
     return True
 
 
-def install_denial_env(serial, distro="archlinux", release="current"):
-    if not ANDROID_CHROOT_PY.is_file():
-        print(f"ERROR: android_chroot deployer not found at {ANDROID_CHROOT_PY}", file=sys.stderr)
-        print("Clone it from: https://github.com/arr3sx/android_chroot", file=sys.stderr)
+def stage_denial_bundle(serial, bundle):
+    """Extract only checksummed ARM64 pacman packages; never extract arbitrary paths."""
+    try:
+        with tarfile.open(bundle) as archive, tempfile.TemporaryDirectory(prefix="loa-candidate-") as temp:
+            members = {m.name.removeprefix("./"): m for m in archive.getmembers() if m.isfile()}
+            checksum = members.get("packages/SHA256SUMS")
+            if checksum is None:
+                raise ValueError("Candidate is missing packages/SHA256SUMS")
+            hashes = {}
+            for line in archive.extractfile(checksum).read().decode().splitlines():
+                digest, name = line.split(maxsplit=1)
+                hashes[Path(name.lstrip("*")).name] = digest
+            selected = []
+            for name, member in members.items():
+                if not re.fullmatch(r"packages/denial(?:-flutter-engine|-plugin-manager)?-[A-Za-z0-9_.:+-]+-aarch64\.pkg\.tar\.zst", name):
+                    continue
+                original_name = Path(name).name
+                target = Path(temp) / original_name.replace(":", "_")
+                with archive.extractfile(member) as source, target.open("wb") as dest:
+                    shutil.copyfileobj(source, dest)
+                if hashlib.sha256(target.read_bytes()).hexdigest() != hashes.get(original_name):
+                    raise ValueError(f"Checksum mismatch: {target.name}")
+                selected.append(target)
+            if not any(p.name.startswith("denial-flutter-engine-") for p in selected) or not any(re.match(r"denial-\d", p.name) for p in selected):
+                raise ValueError("Candidate requires matching Denial and Flutter engine packages")
+            remote = "/data/local/tmp/loa/candidate"
+            ok, output = adb_root_shell(serial, f"mkdir -p {remote} && chown 2000:2000 {remote} && rm -f {remote}/*.pkg.tar.zst")
+            if not ok:
+                raise ValueError(output)
+            for package in selected:
+                rc, _, err = run_adb(["push", str(package), f"{remote}/{package.name}"], serial, timeout=120)
+                if rc:
+                    raise ValueError(err)
+            return True
+    except (OSError, ValueError, tarfile.TarError) as error:
+        print(f"ERROR: Invalid Denial bundle: {error}", file=sys.stderr)
         return False
 
-    print(f"[LOA] Deploying {distro}/{release} via android_chroot onto {serial}...")
-    rc = subprocess.call(
-        [sys.executable, str(ANDROID_CHROOT_PY), "-d", distro, "-r", release, "-s", serial]
-    )
-    if rc != 0:
-        print(f"ERROR: android_chroot deployment failed with code {rc}.", file=sys.stderr)
-        return False
 
+def install_denial_env(serial, distro="archlinux", release="current", provision_only=False, bundle=None):
+    if distro != "archlinux":
+        print("ERROR: Automatic Denial provisioning currently supports Arch Linux only.", file=sys.stderr)
+        return False
+    if not provision_only:
+        if not ANDROID_CHROOT_PY.is_file():
+            print(f"ERROR: android_chroot deployer not found at {ANDROID_CHROOT_PY}", file=sys.stderr)
+            return False
+        ok, output = adb_root_shell(serial, "test ! -e /data/local/chroot/archlinux")
+        if not ok:
+            print("ERROR: Arch rootfs already exists or cannot be checked. Use --provision for an existing installation; --install never replaces it.", file=sys.stderr)
+            return False
+        print(f"[LOA] Deploying {distro}/{release} onto {serial}...", flush=True)
+        rc = subprocess.call([sys.executable, str(ANDROID_CHROOT_PY), "-d", distro, "-r", release, "-s", serial])
+        if rc:
+            return False
     if not push_scripts(serial):
         return False
+    if bundle and not stage_denial_bundle(serial, bundle):
+        return False
+    candidate = ""
+    if bundle:
+        candidate = "mkdir -p /data/local/chroot/archlinux/root/loa-candidate && rm -f /data/local/chroot/archlinux/root/loa-candidate/*.pkg.tar.zst && cp /data/local/tmp/loa/candidate/*.pkg.tar.zst /data/local/chroot/archlinux/root/loa-candidate/ && "
+    print(f"[LOA] Provisioning Arch Linux + Denial WM on {serial}; this can take several minutes...", flush=True)
+    ok, output = adb_root_shell(
+        serial,
+        "test -x /data/local/chroot/archlinux/bin/sh && "
+        "cp /data/local/tmp/loa/setup-arch-denial.sh /data/local/chroot/archlinux/root/setup-arch-denial.sh && "
+        "mkdir -p /data/local/chroot/archlinux/root/loa-helpers && "
+        "cp /data/local/tmp/loa/helpers/*.py /data/local/chroot/archlinux/root/loa-helpers/ && "
+        + candidate + ". /data/local/tmp/loa/lib/android.sh; "
+        "ensure_linux_network || exit 1; "
+        "trap '[ \"$ADDED_MAIN_RULE\" -ne 1 ] || ip rule del pref \"$MAIN_RULE_PRIORITY\"; "
+        "[ -z \"$ADDED_DEFAULT\" ] || ip route del $ADDED_DEFAULT' EXIT; "
+        "/data/local/bin/android_chroot_archlinux sh /root/setup-arch-denial.sh",
+        timeout=3600,
+    )
+    if output:
+        print(output)
+    if not ok:
+        print("ERROR: Provisioning failed or timed out; inspect the device before retrying.", file=sys.stderr)
+    return ok
 
-    if distro == "archlinux":
-        print(f"[LOA] Provisioning Arch Linux + Denial WM on {serial}...")
-        adb_root_shell(
-            serial,
-            "cp /data/local/tmp/loa/setup-arch-denial.sh /data/local/chroot/archlinux/root/setup-arch-denial.sh && "
-            "/data/local/bin/android_chroot_archlinux sh /root/setup-arch-denial.sh",
-            timeout=300,
-        )
-    return True
+
+def stop_loa(serial):
+    command = (
+        "SCRIPT_DIR=/data/local/tmp/loa; . \"$SCRIPT_DIR/lib/hardware.sh\"; "
+        "loa_session_active || exit 0; kill -TERM \"$session_pid\""
+    )
+    ok, output = adb_root_shell(serial, command)
+    print(output or ("[LOA] Normal session exit requested." if ok else "ERROR: Could not request session exit."))
+    if not ok:
+        return False
+    for _ in range(45):
+        rc, _, _ = run_adb(["shell", "test ! -e /data/local/tmp/loa/session.pid"], serial, timeout=3)
+        if rc == 0:
+            print("[LOA] Session cleanup completed.")
+            return True
+        time.sleep(1)
+    print("ERROR: Cleanup has not completed. Inspect the log; no forced termination was used.", file=sys.stderr)
+    return False
 
 
 def launch_loa(serial, distro="auto", desktop="denial", profile="auto"):
     print(f"[LOA] Launching modular LOA ({desktop}, distro={distro}, profile={profile}) on {serial}...")
+    ok, output = adb_root_shell(serial,
+        "SCRIPT_DIR=/data/local/tmp/loa; . \"$SCRIPT_DIR/lib/hardware.sh\"; "
+        "if loa_session_active; then echo 'Session already running'; exit 1; fi")
+    if not ok:
+        print(f"ERROR: Cannot launch: {output}", file=sys.stderr)
+        return False
     inner = (
-        f"rm -f /data/local/tmp/loa.log && "
-        f"LOA_DISTRO={distro} LOA_DESKTOP={desktop} DENIAL_SHELL_PROFILE={profile} "
-        f"setsid sh /data/local/tmp/loa/loa.sh >/data/local/tmp/loa.log 2>&1 </dev/null &"
+        "if [ -f /data/local/tmp/loa.log ]; then mv /data/local/tmp/loa.log /data/local/tmp/loa.previous.log; fi; "
+        f"( LOA_DISTRO={shlex.quote(distro)} LOA_DESKTOP={shlex.quote(desktop)} DENIAL_SHELL_PROFILE={shlex.quote(profile)} "
+        "setsid sh /data/local/tmp/loa/loa.sh ) >/data/local/tmp/loa.log 2>&1 </dev/null &"
     )
-    proc = subprocess.Popen(
-        ["adb", "-s", serial, "shell", f"su -c '{inner}'"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    try:
-        proc.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        proc.terminate()
-    print(f"[LOA] Session launched on {serial}. Logs: /data/local/tmp/loa.log")
+    ok, output = adb_root_shell(serial, inner)
+    if not ok:
+        print(f"ERROR dispatching session: {output}", file=sys.stderr)
+        return False
+    for _ in range(45):
+        time.sleep(1)
+        ok, output = adb_root_shell(serial,
+            "test -r /data/local/tmp/loa/session.pid && "
+            "kill -0 $(cat /data/local/tmp/loa/session.pid) && "
+            "root=$(cat /data/local/tmp/loa/session.root) && "
+            "for socket in \"$root\"/run/user/*/wayland-*; do [ ! -S \"$socket\" ] || exit 0; done; exit 1")
+        if ok:
+            print(f"[LOA] Linux session is running on {serial}; Wayland socket is ready.")
+            return True
+    print("ERROR: Session did not become ready. Read /data/local/tmp/loa.log.", file=sys.stderr)
+    return False
+
+
+def configure_display(serial):
+    print("Hold the device in the position you want to use. This wizard saves choices only for this installation.")
+    rotation = input("Display rotation [normal/90/180/270] (normal): ").strip() or "normal"
+    if rotation not in ("normal", "90", "180", "270"):
+        print("ERROR: Invalid rotation.", file=sys.stderr)
+        return False
+    ok, output = adb_root_shell(serial,
+        "for device in /sys/class/input/event*; do "
+        "name=$(cat \"$device/device/name\"); "
+        "case $(cat \"$device/device/capabilities/abs\") in ''|0) continue;; esac; "
+        "echo \"${device##*/}|$name\"; done")
+    if not ok:
+        return False
+    devices = [line.split("|", 1) for line in output.splitlines() if "|" in line]
+    for index, (event, name) in enumerate(devices, 1):
+        print(f"  {index}: {name} ({event})")
+    choice = input("Select the touchscreen number: ").strip()
+    if not choice.isdigit() or not 1 <= int(choice) <= len(devices):
+        return False
+    event, name = devices[int(choice)-1]
+    base = "chroot /data/local/chroot/archlinux /usr/bin/python3 /usr/local/lib/loa/display.py "
+    samples = []
+    for corner in ("UPPER LEFT", "UPPER RIGHT", "LOWER LEFT"):
+        print(f"Tap and release the physical {corner} corner now (60 second timeout).", flush=True)
+        ok, output = adb_root_shell(serial, base + "capture /dev/input/" + event, timeout=65)
+        if not ok:
+            print(output, file=sys.stderr)
+            return False
+        samples.append(json.loads(output))
+    ok, matrix = adb_root_shell(serial, base + "solve " + rotation + " " + shlex.quote(json.dumps(samples)))
+    if not ok:
+        print(matrix, file=sys.stderr)
+        return False
+    print(f"Computed calibration: {matrix}")
+    if input("Save this display and touch configuration? [y/N] ").strip().lower() != "y":
+        return False
+    settings = {"SCREEN_TRANSFORM": rotation, "TOUCH_DEVICE_NAME": name,
+                "CALIBRATION_MATRIX": matrix, "LOA_DISPLAY_CONFIGURED": "1"}
+    command = "cp /data/local/tmp/loa/device.conf /data/local/tmp/loa/device.conf.previous 2>/dev/null || true; "
+    for key, value in settings.items():
+        command += f"sed -i '/^{key}=/d' /data/local/tmp/loa/device.conf 2>/dev/null; "
+        line = key + "=" + shlex.quote(value)
+        command += "printf '%s\\n' " + shlex.quote(line) + " >> /data/local/tmp/loa/device.conf; "
+    ok, output = adb_root_shell(serial, command)
+    if not ok:
+        print(output, file=sys.stderr)
+        return False
+    ok, connector = adb_root_shell(serial,
+        "for status in /sys/class/drm/card*-*/status; do "
+        "[ -r \"$status\" ] || continue; [ \"$(cat \"$status\")\" = connected ] || continue; "
+        "name=${status%/status}; name=${name##*/}; echo \"${name#card*-}\"; break; done")
+    if not ok or not connector:
+        return False
+    ok, output = adb_root_shell(serial, base + "save /home/loa/.config/denial/outputs.conf "
+                               + shlex.quote(connector) + " " + rotation +
+                               " && chroot /data/local/chroot/archlinux /usr/bin/chown -R loa:loa /home/loa/.config/denial")
+    print(output or "Configuration saved. Restart the session to apply it.")
+    return ok
 
 
 def main():
@@ -406,11 +590,41 @@ def main():
     parser.add_argument("--install", action="store_true", help="Deploy chroot via android_chroot and install Denial WM")
     parser.add_argument("--distro", default="archlinux", help="Target distro for --install or --launch (default: archlinux)")
     parser.add_argument("--release", default="current", help="Target release for --install (default: current)")
-    parser.add_argument("--desktop", default="denial", help="Desktop session for --launch (default: denial)")
-    parser.add_argument("--profile", default="auto", help="Denial shell profile: auto, mobile, desktop (default: auto)")
+    parser.add_argument("--desktop", choices=["denial", "hyprland", "plasma-mobile", "phosh", "auto"], default="denial", help="Desktop session for --launch (default: denial)")
+    parser.add_argument("--profile", choices=["auto", "mobile", "desktop"], default="auto", help="Denial shell profile: auto, mobile, desktop (default: auto)")
     parser.add_argument("--push", action="store_true", help="Push modular LOA scripts to /data/local/tmp/loa/ on target device(s)")
     parser.add_argument("--launch", action="store_true", help="Launch LOA session on target device(s)")
+    parser.add_argument("--provision", action="store_true", help="Install/update Denial in an existing Arch rootfs")
+    parser.add_argument("--denial-bundle", type=Path, help="Checksummed upstream ARM64 candidate tar bundle (with --install/--provision)")
+    parser.add_argument("--configure-display", action="store_true", help="Guide rotation selection and three-point touch calibration")
+    parser.add_argument("--set-password", action="store_true", help="Set the Linux user's password securely")
+    parser.add_argument("--password-stdin", action="store_true", help="Read the Linux user password from stdin instead of an interactive prompt")
+    parser.add_argument("--stop", action="store_true", help="Request normal session exit and Android restoration")
     args = parser.parse_args()
+    if args.password_stdin and not (args.install or args.provision or args.set_password):
+        parser.error("--password-stdin requires --install, --provision, or --set-password.")
+    if args.configure_display and (args.install or args.provision or args.push or args.launch or args.stop or args.set_password):
+        parser.error("Run --configure-display separately from other actions.")
+    if (args.install or args.provision or args.set_password or args.configure_display) and args.distro != "archlinux":
+        parser.error("Automated provisioning and setup currently support Arch Linux only.")
+    supplied_password = None
+    if args.install or args.set_password or args.password_stdin:
+        if args.password_stdin:
+            supplied_password = sys.stdin.readline().rstrip("\r\n")
+        elif not sys.stdin.isatty():
+            parser.error("Password setup needs an interactive terminal or --password-stdin.")
+        else:
+            supplied_password = getpass.getpass("Choose the Linux user password: ")
+            if supplied_password != getpass.getpass("Confirm password: "):
+                parser.error("Passwords do not match.")
+        if len(supplied_password) < 8 or any(c in supplied_password for c in "\n\r\x00:"):
+            parser.error("Use at least 8 characters without colons or newlines.")
+    if args.install and args.provision:
+        parser.error("Choose --install for a new rootfs or --provision for an existing one.")
+    if args.stop and (args.install or args.provision or args.push or args.launch):
+        parser.error("Use --stop separately from installation or launch.")
+    if args.denial_bundle and not (args.install or args.provision):
+        parser.error("--denial-bundle requires --install or --provision")
 
     if args.compat:
         print_compat_matrix()
@@ -429,18 +643,55 @@ def main():
         print("No online ADB devices detected. Connect a device with USB debugging enabled.")
         sys.exit(1)
 
+    mutating = args.install or args.provision or args.push or args.launch or args.stop or args.set_password or args.configure_display
+    if mutating and len(online) > 1 and not args.serial:
+        parser.error("Multiple devices connected. Use --serial to select one device.")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", args.distro):
+        parser.error("Invalid distro identifier.")
+    failed = False
     for dev in online:
         info = probe_device(dev)
         print_report(info)
         if not info["rooted"]:
+            failed = failed or mutating
             continue
-        if args.install:
-            install_denial_env(dev["serial"], distro=args.distro, release=args.release)
+        if args.configure_display:
+            failed = not configure_display(dev["serial"]) or failed
+            continue
+        if args.stop:
+            failed = not stop_loa(dev["serial"]) or failed
+            continue
+        if args.install or args.provision:
+            if info.get("arch") != "aarch64":
+                print("ERROR: Automatic Denial installation requires an ARM64 device.", file=sys.stderr)
+                failed = True
+                continue
+            if not install_denial_env(dev["serial"], distro=args.distro, release=args.release,
+                                      provision_only=args.provision, bundle=args.denial_bundle):
+                failed = True
+                continue
         elif args.push:
-            push_scripts(dev["serial"])
+            if not push_scripts(dev["serial"]):
+                failed = True
+                continue
+        if args.install or args.set_password or args.password_stdin:
+            password = supplied_password
+            ok, output = adb_root_shell(dev["serial"], "chroot /data/local/chroot/archlinux /usr/sbin/chpasswd", input_text=f"loa:{password}\n")
+            password = None
+            supplied_password = None
+            if not ok:
+                print(f"ERROR: Password update failed: {output}", file=sys.stderr)
+                failed = True
+                continue
+        if args.install and not args.password_stdin and sys.stdin.isatty():
+            if input("Set up display orientation and touch now? [Y/n] ").strip().lower() != "n":
+                if not configure_display(dev["serial"]):
+                    print("[LOA] Display setup was not saved. Run --configure-display later.")
         if args.launch:
-            launch_loa(dev["serial"], distro=args.distro, desktop=args.desktop, profile=args.profile)
+            if not launch_loa(dev["serial"], distro=args.distro, desktop=args.desktop, profile=args.profile):
+                failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
