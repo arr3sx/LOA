@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AndroidArtifactTests(unittest.TestCase):
     def test_dex_integrity_and_source_manifest(self):
-        source = (ROOT / 'android/NetworkPolicy.java').read_bytes()
+        source = (ROOT / 'android/NetworkPolicy.java').read_bytes().replace(b'\r\n', b'\n')
         data = (ROOT / 'android/loa-network-policy.dex').read_bytes()
         manifest = json.loads((ROOT / 'android/manifest.json').read_text())
         self.assertTrue(data.startswith(b'dex\n'))

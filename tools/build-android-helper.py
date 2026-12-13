@@ -32,7 +32,8 @@ def main():
         subprocess.run([str(d8), '--min-api', '26', '--output', directory,
                         str(Path(directory) / 'org/loa/NetworkPolicy.class')], check=True)
         shutil.copyfile(Path(directory) / 'classes.dex', target)
-    metadata = {'min_api': 26, 'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
+    source_bytes = source.read_bytes().replace(b'\r\n', b'\n')
+    metadata = {'min_api': 26, 'source_sha256': hashlib.sha256(source_bytes).hexdigest(),
                 'dex_sha256': hashlib.sha256(target.read_bytes()).hexdigest()}
     (ROOT / 'android/manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print(f'Built {target.name} ({target.stat().st_size} bytes)')
