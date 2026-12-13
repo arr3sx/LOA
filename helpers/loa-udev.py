@@ -91,6 +91,8 @@ def main():
         if number:
             update(data / f'c{number}', {'SUBSYSTEM': 'sound', 'ID_SEAT': 'seat0',
                    'DEVNAME': f'/dev/snd/{dev.name}', 'SOUND_INITIALIZED': '1'}, ('seat', 'uaccess'))
+    for dev in Path('/sys/class/power_supply').glob('*'):
+        update(data / f'+power_supply:{dev.name}', {'SUBSYSTEM': 'power_supply'})
 
 
 if __name__ == '__main__':

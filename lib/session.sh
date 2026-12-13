@@ -246,6 +246,13 @@ if [ -n "$BLUETOOTHD_BIN" ]; then
     "$BLUETOOTHD_BIN" >/tmp/loa-bluetoothd.log 2>&1 &
 fi
 
+# Start UPower daemon when installed so Denial can display battery percentage and charging state.
+UPOWERD_BIN="$(command -v upowerd 2>/dev/null || true)"
+[ -z "$UPOWERD_BIN" ] && [ -x /usr/lib/upowerd ] && UPOWERD_BIN=/usr/lib/upowerd
+if [ -n "$UPOWERD_BIN" ]; then
+    "$UPOWERD_BIN" >/tmp/loa-upowerd.log 2>&1 &
+fi
+
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
 if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
     rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pipewire-0-manager"

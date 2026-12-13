@@ -492,6 +492,31 @@ def install_denial_env(serial, distro="archlinux", release="current", provision_
     return ok
 
 
+def status_loa(serial):
+    ok, out = adb_root_shell(serial, (
+        "echo SESSION_ACTIVE=$([ -f /data/local/tmp/loa/session.root ] && echo 1 || echo 0); "
+        "for svc in deniald pipewire wireplumber bluetoothd upowerd; do "
+        "  if pidof \"$svc\" >/dev/null 2>&1 || ps -Af 2>/dev/null | grep -v grep | grep -q \"$svc\"; then echo SVC_$svc=running; else echo SVC_$svc=stopped; fi; "
+        "done; "
+        "if ls /data/local/chroot/*/run/user/*/wayland-* >/dev/null 2>&1; then echo WAYLAND=ready; else echo WAYLAND=none; fi; "
+        "if ls /data/local/chroot/*/run/loa/sudo.sock >/dev/null 2>&1; then echo SUDO_BROKER=active; else echo SUDO_BROKER=native; fi; "
+        "if ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then echo BT_HCI=up; else echo BT_HCI=none; fi"
+    ))
+    if not ok:
+        print(f"ERROR reading session status on {serial}: {out}", file=sys.stderr)
+        return False
+    kv = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    print(f"--- Live LOA Session Status ({serial}) ---")
+    print(f"  Session      : {'ACTIVE' if kv.get('SESSION_ACTIVE') == '1' else 'STOPPED'}")
+    print(f"  Wayland      : {kv.get('WAYLAND', 'none')}")
+    print(f"  Compositor   : deniald={kv.get('SVC_deniald', 'stopped')}")
+    print(f"  Audio        : pipewire={kv.get('SVC_pipewire', 'stopped')}, wireplumber={kv.get('SVC_wireplumber', 'stopped')}")
+    print(f"  Bluetooth    : hci={kv.get('BT_HCI', 'none')}, bluetoothd={kv.get('SVC_bluetoothd', 'stopped')}")
+    print(f"  Battery      : upowerd={kv.get('SVC_upowerd', 'stopped')}")
+    print(f"  Sudo mode    : {kv.get('SUDO_BROKER', 'native')}")
+    return True
+
+
 def stop_loa(serial):
     command = (
         "SCRIPT_DIR=/data/local/tmp/loa; . \"$SCRIPT_DIR/lib/hardware.sh\"; "
@@ -622,6 +647,7 @@ def main():
     parser.add_argument("--set-password", action="store_true", help="Set the Linux user's password securely")
     parser.add_argument("--password-stdin", action="store_true", help="Read the Linux user password from stdin instead of an interactive prompt")
     parser.add_argument("--stop", action="store_true", help="Request normal session exit and Android restoration")
+    parser.add_argument("--status", action="store_true", help="Show live LOA session, audio, Bluetooth, battery, and sudo status")
     args = parser.parse_args()
     if args.password_stdin and not (args.install or args.provision or args.set_password):
         parser.error("--password-stdin requires --install, --provision, or --set-password.")
@@ -688,6 +714,9 @@ def main():
             continue
         if args.stop:
             failed = not stop_loa(dev["serial"]) or failed
+            continue
+        if args.status:
+            failed = not status_loa(dev["serial"]) or failed
             continue
         if args.install or args.provision:
             if info.get("arch") != "aarch64":
