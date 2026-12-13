@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 import ctypes as C
 import os
 from pathlib import Path
-import pwd
 import socket
 import stat
 import struct
@@ -130,6 +129,7 @@ def main():
         return client()
     if os.geteuid() != 0:
         parser.error('The PAM broker must be started by the root session supervisor')
+    import pwd
     account = pwd.getpwnam(args.user)
     if account.pw_uid == 0:
         parser.error('The session account must not be root')
