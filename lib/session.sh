@@ -217,6 +217,7 @@ fi
 
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
 if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
+    rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pipewire-0-manager"
     as_user pipewire >/tmp/loa-pipewire.log 2>&1 &
     pw_wait=0
     while [ "$pw_wait" -lt 25 ] && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; do
