@@ -218,6 +218,11 @@ fi
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
 if [ -d /dev/snd ] && command -v pipewire >/dev/null 2>&1; then
     as_user pipewire >/tmp/loa-pipewire.log 2>&1 &
+    pw_wait=0
+    while [ "$pw_wait" -lt 25 ] && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; do
+        sleep 0.1
+        pw_wait=$((pw_wait + 1))
+    done
     command -v wireplumber >/dev/null 2>&1 && as_user wireplumber >/tmp/loa-wireplumber.log 2>&1 &
     command -v pipewire-pulse >/dev/null 2>&1 && as_user pipewire-pulse >/tmp/loa-pipewire-pulse.log 2>&1 &
 fi

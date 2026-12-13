@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 from pathlib import Path
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
@@ -8,6 +9,10 @@ bus = dbus.SystemBus()
 name = dbus.service.BusName("org.freedesktop.login1", bus)
 
 class Manager(dbus.service.Object):
+    def __init__(self, bus, path):
+        super().__init__(bus, path)
+        self._inhibitors = []
+
     @dbus.service.method("org.freedesktop.login1.Manager", in_signature="u", out_signature="o")
     def GetSessionByPID(self, pid):
         return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
@@ -15,6 +20,15 @@ class Manager(dbus.service.Object):
     @dbus.service.method("org.freedesktop.login1.Manager", in_signature="s", out_signature="o")
     def GetSession(self, sid):
         return dbus.ObjectPath("/org/freedesktop/login1/session/auto")
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="ssss", out_signature="h")
+    def Inhibit(self, what, who, why, mode):
+        r_fd, w_fd = os.pipe()
+        self._inhibitors.append(w_fd)
+        try:
+            return dbus.types.UnixFd(r_fd)
+        finally:
+            os.close(r_fd)
 
 class Session(dbus.service.Object):
     @dbus.service.method("org.freedesktop.login1.Session", in_signature="ssu", out_signature="")

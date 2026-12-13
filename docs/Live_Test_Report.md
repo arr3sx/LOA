@@ -25,8 +25,8 @@ The original root filesystems were preserved outside the installation path. Test
 | Candidate bundle checksum verification | Passed | Passed |
 | Ordinary-user compositor and Wayland socket | Passed | Passed |
 | Inherited effective/permitted/ambient capabilities | Explicitly cleared; all zero | Same |
-| PAM authentication and account checks as the desktop UID | Passed through scoped broker; interactive lock-screen confirmation pending | Same |
-| Password-authenticated sudo | Passed | Kernel securebits prevent root-group transition |
+| PAM authentication and account checks as the desktop UID | Passed through scoped broker; interactive lock-screen unlock confirmed | Same |
+| Password-authenticated sudo | Passed | Blocked by stock Samsung kernel (`CONFIG_SECURITY_DEFEX=y` prevents setuid root-group transition under `/data`) |
 | Actual compositor output mode | 1080 × 2400 at 90.000 Hz | 1200 × 1920 at 90.000 Hz |
 | Native Wayland gears under loa | 87.859–90.000 FPS in sampled intervals | 88.782–90.000 FPS in sampled intervals |
 | Touch | User confirmed correct | User-guided calibration; user confirmed correct |
