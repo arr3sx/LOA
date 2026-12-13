@@ -227,8 +227,19 @@ if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
     fi
 fi
 
-# Start BlueZ daemon when installed so Denial can manage any kernel HCI or USB Bluetooth adapter.
+# Start BlueZ daemon when installed; attach Qualcomm HCI UART automatically when supported by host kernel.
 if command -v bluetoothd >/dev/null 2>&1; then
+    if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1 && command -v btattach >/dev/null 2>&1 && [ -c /dev/ttyHS0 ]; then
+        for rf in /sys/class/rfkill/rfkill*; do
+            [ -r "$rf/type" ] && [ "$(cat "$rf/type" 2>/dev/null)" = "bluetooth" ] && echo 1 > "$rf/state" 2>/dev/null || true
+        done
+        btattach -B /dev/ttyHS0 -P qca -S 3000000 >/tmp/loa-btattach.log 2>&1 &
+        bt_wait=0
+        while [ "$bt_wait" -lt 20 ] && ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1; do
+            sleep 0.15
+            bt_wait=$((bt_wait + 1))
+        done
+    fi
     mkdir -p /var/lib/bluetooth
     bluetoothd >/tmp/loa-bluetoothd.log 2>&1 &
 fi
