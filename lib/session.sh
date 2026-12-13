@@ -243,7 +243,7 @@ if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
     fi
 fi
 
-# Start BlueZ daemon when installed; optional Qualcomm HCI UART attach via LOA_BT_HCIUART=1.
+# Start BlueZ daemon only when an HCI adapter is already present or LOA_BLUETOOTH=1 is requested.
 BLUETOOTHD_BIN="$(command -v bluetoothd 2>/dev/null || true)"
 [ -z "$BLUETOOTHD_BIN" ] && [ -x /usr/lib/bluetooth/bluetoothd ] && BLUETOOTHD_BIN=/usr/lib/bluetooth/bluetoothd
 if [ -n "$BLUETOOTHD_BIN" ]; then
@@ -258,8 +258,10 @@ if [ -n "$BLUETOOTHD_BIN" ]; then
             bt_wait=$((bt_wait + 1))
         done
     fi
-    mkdir -p /var/lib/bluetooth
-    "$BLUETOOTHD_BIN" >/tmp/loa-bluetoothd.log 2>&1 &
+    if ls /sys/class/bluetooth/hci* >/dev/null 2>&1 || [ "${LOA_BLUETOOTH:-0}" = "1" ]; then
+        mkdir -p /var/lib/bluetooth
+        "$BLUETOOTHD_BIN" >/tmp/loa-bluetoothd.log 2>&1 &
+    fi
 fi
 
 # Start UPower daemon when installed so Denial can display battery percentage and charging state.
