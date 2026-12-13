@@ -1,8 +1,22 @@
 #!/usr/bin/env python3
+import ctypes
 import os
 from pathlib import Path
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
+
+LINUX_REBOOT_CMD_RESTART = 0x01234567
+LINUX_REBOOT_CMD_POWER_OFF = 0x4321FEDC
+
+
+def _trigger_reboot(cmd):
+    os.sync()
+    libc = ctypes.CDLL(None)
+    libc.reboot.argtypes = (ctypes.c_int,)
+    libc.reboot.restype = ctypes.c_int
+    libc.reboot(cmd)
+    return False
+
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SystemBus()
@@ -29,6 +43,22 @@ class Manager(dbus.service.Object):
             return dbus.types.UnixFd(r_fd)
         finally:
             os.close(r_fd)
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="", out_signature="s")
+    def CanPowerOff(self):
+        return "yes"
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="", out_signature="s")
+    def CanReboot(self):
+        return "yes"
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="b", out_signature="")
+    def PowerOff(self, interactive):
+        GLib.timeout_add(300, _trigger_reboot, LINUX_REBOOT_CMD_POWER_OFF)
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="b", out_signature="")
+    def Reboot(self, interactive):
+        GLib.timeout_add(300, _trigger_reboot, LINUX_REBOOT_CMD_RESTART)
 
 class Session(dbus.service.Object):
     @dbus.service.method("org.freedesktop.login1.Session", in_signature="ssu", out_signature="")

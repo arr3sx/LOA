@@ -19,18 +19,24 @@ python3 loa.py
 Replace `DEVICE_SERIAL` with your ADB serial. Installation asks you to choose a Linux password; there is **no shared default password**.
 
 ```bash
+# 1. First-time install (Arch Linux ARM64 + Denial WM)
 python3 loa.py --serial DEVICE_SERIAL --install
+
+# 2. Deploy runtime and launch Denial WM (mobile or desktop profile)
 python3 loa.py --serial DEVICE_SERIAL --push --launch --profile mobile
+
+# 3. Stop Linux cleanly and restore Android
+python3 loa.py --serial DEVICE_SERIAL --stop
 ```
 
-On Windows, use `python` if `python3` is unavailable. `--install` provisions Arch Linux ARM64 + Denial and refuses to overwrite an existing rootfs. Use `--provision` to update an existing installation.
+On Windows, use `python` if `python3` is unavailable. If only one device is connected, `--serial DEVICE_SERIAL` can be omitted. `--install` provisions Arch Linux ARM64 + Denial and refuses to overwrite an existing rootfs. Use `--provision` to update an existing installation.
 
 **[Read the installation guide](docs/Manual_Install_Guide.md)** for the tested 90 Hz candidate, display calibration, password changes, updates, and recovery.
 
 ## Designed around Linux
 
 - The desktop runs as the ordinary `loa` user. Root handles mounts and service handover; Linux capabilities are explicitly cleared before starting the user session. Password-authenticated sudo depends on host-kernel support.
-- Power keys go directly to Denial. LOA has no separate power-key listener, backlight toggle, or automatic screen-power workaround.
+- Power keys, reboot, and power-off are handled by Denial via `org.freedesktop.login1` (`Inhibit`, `CanReboot`/`Reboot`, `CanPowerOff`/`PowerOff`). LOA has no separate power-key listener or backlight toggle.
 - NetworkManager and wpa_supplicant manage Wi-Fi by default. Android network permissions for the dedicated Linux UID are saved, temporarily adjusted through Connectivity APIs, and restored on exit. Set `LOA_WIFI_HANDOFF=0` to retain Android network ownership.
 - PipeWire and WirePlumber start when the kernel exposes ALSA devices. Actual audio support depends on routing and codec support.
 - Hardware is discovered from kernel interfaces. No device serial, model-specific rotation, touchscreen matrix, or Wi-Fi credential is embedded in the runtime.

@@ -14,7 +14,7 @@
 
 `helpers/` contains shared Linux programs for account setup, kernel capability metadata, explicit display calibration, DHCP route compatibility, and the limited login1 brightness bridge. Power-key policy is exclusively owned by Denial.
 
-Provisioning scripts live in `installers/`. Deployment intentionally places them directly in `/data/local/tmp/loa/` to preserve device-side paths. The legacy `script.sh` wrapper is retained locally; use the host CLI for complete deployment. The installed legacy symlink resolves to the canonical launcher before modules are loaded.
+Provisioning scripts live in `installers/`. Deployment intentionally places them directly in `/data/local/tmp/loa/` to preserve device-side paths. Use the host CLI (`loa.py`) for complete deployment.
 
 ## Local checks
 

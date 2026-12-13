@@ -27,7 +27,7 @@ jobs:
         run: javac --release 8 -d /tmp/loa-java-check android/NetworkPolicy.java
       - name: Check POSIX shell syntax
         run: |
-          for script in loa.sh script.sh lib/*.sh installers/*.sh; do
+          for script in loa.sh lib/*.sh installers/*.sh; do
             sh -n "$script"
           done
       - run: git diff --check
