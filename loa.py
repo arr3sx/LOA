@@ -175,7 +175,7 @@ def probe_device(dev):
         "grep -E \"^N: Name=\" /proc/bus/input/devices 2>/dev/null | grep -iE \"touch|fts|goodix|synaptics|novatek|chipone|himax|focaltech|ilitek\" | head -n 1 | sed \"s/^N: Name=/TOUCH=/\"; "
         "if [ -r /proc/asound/cards ] && grep -q '^ *[0-9]' /proc/asound/cards; then echo ALSA=$(awk '/^ *[0-9]/{print $2; exit}' /proc/asound/cards); else echo ALSA=none; fi; "
         "if ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then echo BT=hci; elif zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_BT_HCIUART=y'; then echo BT=hciuart; else echo BT=hal-only; fi; "
-        "if ls /sys/bus/iio/devices/*/in_accel_x_raw /sys/bus/iio/devices/*/in_anglvel_x_raw >/dev/null 2>&1; then echo IIO=ready; else echo IIO=hal-only; fi; "
+        "if [ -e /sys/class/sprd_sensorhub/sensor_hub/enable ]; then echo IIO=sprd-sensorhub; elif ls /sys/bus/iio/devices/*/in_accel_x_raw /sys/bus/iio/devices/*/in_anglvel_x_raw >/dev/null 2>&1; then echo IIO=ready; else echo IIO=hal-only; fi; "
         "if zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_SECURITY_DEFEX=y'; then echo DEFEX=1; else echo DEFEX=0; fi"
     )
 
@@ -328,7 +328,12 @@ def print_report(info):
             "hciuart": "Kernel HCI UART enabled (experimental hciattach/BlueZ; USB BT supported)",
             "hal-only": "Android HAL only (no kernel HCI; USB BT adapter required)",
         }
-        iio_str = "Kernel IIO accel/gyro ready (iio-sensor-proxy)" if info.get("iio") == "ready" else "Android HAL only (no kernel IIO accel/gyro)"
+        iio_map = {
+            "ready": "Kernel IIO accel/gyro ready (loa-steinerd / SensorProxy)",
+            "sprd-sensorhub": "Unisoc sprd-sensorhub IIO ready (loa-steinerd auto-rotation)",
+            "hal-only": "Android HAL only (no kernel IIO accel/gyro)",
+        }
+        iio_str = iio_map.get(info.get("iio", "hal-only"), "Android HAL only")
         sudo_str = "Samsung DEFEX active (automatic PAM sudo broker fallback)" if info.get("defex") else "Native setuid supported"
         print(f" Audio           : {alsa_str}")
         print(f" Bluetooth       : {bt_map.get(info.get('bt', 'hal-only'), 'Unknown')}")
@@ -370,6 +375,7 @@ def push_scripts(serial):
         ("android/loa-network-policy.dex", "/data/local/tmp/loa/loa-network-policy.dex"),
         ("helpers/loa-auth.py", "/data/local/tmp/loa/helpers/loa-auth.py"),
         ("helpers/loa-sudo.py", "/data/local/tmp/loa/helpers/loa-sudo.py"),
+        ("helpers/loa-steinerd.py", "/data/local/tmp/loa/helpers/loa-steinerd.py"),
         ("helpers/loa-exec.py", "/data/local/tmp/loa/helpers/loa-exec.py"),
         ("helpers/loa-mounts.py", "/data/local/tmp/loa/helpers/loa-mounts.py"),
         ("helpers/loa-user.py", "/data/local/tmp/loa/helpers/loa-user.py"),
@@ -495,7 +501,7 @@ def install_denial_env(serial, distro="archlinux", release="current", provision_
 def status_loa(serial):
     ok, out = adb_root_shell(serial, (
         "echo SESSION_ACTIVE=$([ -f /data/local/tmp/loa/session.root ] && echo 1 || echo 0); "
-        "for svc in deniald pipewire wireplumber bluetoothd upowerd; do "
+        "for svc in deniald pipewire wireplumber bluetoothd upowerd steinerd.py; do "
         "  if pidof \"$svc\" >/dev/null 2>&1 || ps -Af 2>/dev/null | grep -v grep | grep -q \"$svc\"; then echo SVC_$svc=running; else echo SVC_$svc=stopped; fi; "
         "done; "
         "if ls /data/local/chroot/*/run/user/*/wayland-* >/dev/null 2>&1; then echo WAYLAND=ready; else echo WAYLAND=none; fi; "
@@ -513,6 +519,7 @@ def status_loa(serial):
     print(f"  Audio        : pipewire={kv.get('SVC_pipewire', 'stopped')}, wireplumber={kv.get('SVC_wireplumber', 'stopped')}")
     print(f"  Bluetooth    : hci={kv.get('BT_HCI', 'none')}, bluetoothd={kv.get('SVC_bluetoothd', 'stopped')}")
     print(f"  Battery      : upowerd={kv.get('SVC_upowerd', 'stopped')}")
+    print(f"  Sensors      : steinerd={kv.get('SVC_steinerd.py', 'stopped')}")
     print(f"  Sudo mode    : {kv.get('SUDO_BROKER', 'native')}")
     return True
 

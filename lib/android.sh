@@ -170,6 +170,10 @@ loa_stop_android_stack() {
             loa_stop_service "$svc"
         done
     fi
+    # Release Unisoc sensorhub IIO device to Linux loa-steinerd when present (restored on exit).
+    if [ -e /sys/class/sprd_sensorhub/sensor_hub/enable ]; then
+        loa_stop_service vendor.sensors-hal-1-0
+    fi
     loa_stop_service surfaceflinger
     sleep 1
     if [ "$COMPOSER_SERVICE" != "none" ]; then

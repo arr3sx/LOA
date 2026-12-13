@@ -62,8 +62,24 @@ ENVEOF
     cp "$SCRIPT_DIR/helpers/loa-display.py" "$CHROOT_ROOT/usr/local/lib/loa/display.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-auth.py" "$CHROOT_ROOT/usr/local/lib/loa/auth.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" || return 1
+    cp "$SCRIPT_DIR/helpers/loa-steinerd.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py" || return 1
     cp "$SCRIPT_DIR/helpers/loa-exec.py" "$CHROOT_ROOT/usr/local/lib/loa/exec.py" || return 1
-    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py"
+    chmod 0755 "$CHROOT_ROOT/usr/local/bin/loa-logind-backlight.py" "$CHROOT_ROOT/usr/local/lib/loa/sudo.py" "$CHROOT_ROOT/usr/local/lib/loa/steinerd.py"
+    mkdir -p "$CHROOT_ROOT/etc/dbus-1/system.d"
+    cat > "$CHROOT_ROOT/etc/dbus-1/system.d/loa-steinerd.conf" << 'STEINERDBUS'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy user="root">
+    <allow own="org.steinerd"/>
+    <allow own="net.hadess.SensorProxy"/>
+  </policy>
+  <policy context="default">
+    <allow send_destination="org.steinerd"/>
+    <allow send_destination="net.hadess.SensorProxy"/>
+  </policy>
+</busconfig>
+STEINERDBUS
 
     cat > "$CHROOT_ROOT/tmp/loa-session.sh" << 'CHROOTEOF'
 . /tmp/loa-env.sh
@@ -227,11 +243,11 @@ if [ -x /usr/local/lib/loa/sudo.py ] && [ -x /usr/bin/sudo ]; then
     fi
 fi
 
-# Start BlueZ daemon when installed; attach Qualcomm HCI UART automatically when supported by host kernel.
+# Start BlueZ daemon when installed; optional Qualcomm HCI UART attach via LOA_BT_HCIUART=1.
 BLUETOOTHD_BIN="$(command -v bluetoothd 2>/dev/null || true)"
 [ -z "$BLUETOOTHD_BIN" ] && [ -x /usr/lib/bluetooth/bluetoothd ] && BLUETOOTHD_BIN=/usr/lib/bluetooth/bluetoothd
 if [ -n "$BLUETOOTHD_BIN" ]; then
-    if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1 && command -v btattach >/dev/null 2>&1 && [ -c /dev/ttyHS0 ]; then
+    if [ "${LOA_BT_HCIUART:-0}" = "1" ] && ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1 && command -v btattach >/dev/null 2>&1 && [ -c /dev/ttyHS0 ]; then
         for rf in /sys/class/rfkill/rfkill*; do
             [ -r "$rf/type" ] && [ "$(cat "$rf/type" 2>/dev/null)" = "bluetooth" ] && echo 1 > "$rf/state" 2>/dev/null || true
         done
@@ -251,6 +267,11 @@ UPOWERD_BIN="$(command -v upowerd 2>/dev/null || true)"
 [ -z "$UPOWERD_BIN" ] && [ -x /usr/lib/upowerd ] && UPOWERD_BIN=/usr/lib/upowerd
 if [ -n "$UPOWERD_BIN" ]; then
     "$UPOWERD_BIN" >/tmp/loa-upowerd.log 2>&1 &
+fi
+
+# Start LOA sensor bridge (org.steinerd for Denial WM auto-rotation + net.hadess.SensorProxy).
+if [ -x /usr/local/lib/loa/steinerd.py ]; then
+    python3 /usr/local/lib/loa/steinerd.py >/tmp/loa-steinerd.log 2>&1 &
 fi
 
 # Linux owns audio policy where an ALSA device is exposed by the host kernel.
@@ -358,9 +379,12 @@ case "$RESOLVED_DESKTOP" in
 esac
 RC=$?
 
-if [ "$RC" -ne 0 ] && [ "$RC" -lt 128 ] && [ "$RESOLVED_DESKTOP" = 'denial' ] && [ "${LIBGL_ALWAYS_SOFTWARE:-0}" != '1' ]; then
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 130 ] && [ "$RC" -ne 143 ] && [ "$RESOLVED_DESKTOP" = 'denial' ] && [ "${LIBGL_ALWAYS_SOFTWARE:-0}" != '1' ]; then
     echo "[LOA] Hardware-accelerated Denial WM failed (code $RC); retrying with --software-rendering..."
+    unset GALLIUM_DRIVER
     export LIBGL_ALWAYS_SOFTWARE=1
+    export GBM_ALWAYS_SOFTWARE=1
+    export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
     launch_denial
     RC=$?
 fi

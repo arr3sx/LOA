@@ -97,5 +97,15 @@ class NetworkTests(unittest.TestCase):
             run.assert_not_called()
 
 
+class OrientationTests(unittest.TestCase):
+    def test_gravity_vector_maps_to_steinerd_orientations(self):
+        steinerd = helper('steinerd')
+        self.assertEqual(steinerd.accel_to_orientation(0.0, 9.8, 0.2), 'normal')
+        self.assertEqual(steinerd.accel_to_orientation(0.0, -9.8, 0.2), 'bottom-up')
+        self.assertEqual(steinerd.accel_to_orientation(9.8, 0.1, 0.2), 'left-up')
+        self.assertEqual(steinerd.accel_to_orientation(-9.8, 0.1, 0.2), 'right-up')
+        self.assertEqual(steinerd.accel_to_orientation(0.2, 0.1, 9.8), 'undefined')
+
+
 if __name__ == '__main__':
     unittest.main()
